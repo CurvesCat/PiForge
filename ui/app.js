@@ -184,7 +184,7 @@
     }
     for (let i = 0; i < s.cores.length; i++) {
       const v = Math.max(0, Math.min(100, s.cores[i] || 0));
-      cells[i].style.background = "rgba(233,196,106," + (0.05 + (v / 100) * 0.85).toFixed(3) + ")";
+      cells[i].style.background = "rgba(81,150,223," + (0.10 + (v / 100) * 0.80).toFixed(3) + ")";
       cells[i].title = "core " + i + " · " + Math.round(v) + "%";
     }
   }
@@ -395,7 +395,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     const data = state.trace;
-    const ink3 = "#8e8a82", line = "rgba(232,228,220,0.10)", accent = "#e9c46a";
+    const ink3 = "#96a2b0", line = "rgba(193,190,209,0.12)", accent = "#5196df";
     ctx.strokeStyle = line; ctx.lineWidth = 1;
     for (let g = 0; g <= 4; g++) {
       const y = Math.round(h - (h * g) / 4) + 0.5;
@@ -408,7 +408,7 @@
     const heapMax = Math.max(1, ...data.map((d) => d.heap || 0));
     const X = (m) => (m / tMax) * (w - 8) + 4;
     const Y = (p) => h - (p / 100) * (h - 14) - 4;
-    ctx.strokeStyle = "rgba(232,228,220,0.30)"; ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(176,186,197,0.35)"; ctx.lineWidth = 1;
     ctx.beginPath();
     data.forEach((d, i) => { const x = X(d.ms), y = Y((d.heap / heapMax) * 100); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
     ctx.stroke();
@@ -420,7 +420,7 @@
     ctx.fillText(tMax.toFixed(0) + " ms", w - 52, h - 4);
     $("#trace-legend").innerHTML =
       '<span><i style="background:' + accent + '"></i>' + t("legendProgress") + "</span>" +
-      '<span><i style="background:rgba(232,228,220,0.30)"></i>' + t("legendHeap") + "</span>";
+      '<span><i style="background:rgba(176,186,197,0.35)"></i>' + t("legendHeap") + "</span>";
   }
 
   /* ---------------- race ---------------- */
