@@ -20,8 +20,23 @@
     term: 0,
     terms: 0,
   };
-  const bridge = window.piforge || null;
+  // Page -> host travels as postMessage; host -> page arrives as pushed
+  // events. No COM host objects are involved, which keeps the bridge free of
+  // marshalling failure modes.
+  const wv = window.chrome && window.chrome.webview ? window.chrome.webview : null;
+  const bridge = wv ? { send: (m) => wv.postMessage(JSON.stringify(m)) } : null;
   if (!bridge) state.mode = "demo";
+  let hostInfo = null;
+  let selftestResult = null;
+
+  const waitFor = (get, limit, fallback) => new Promise((resolve) => {
+    const t0 = Date.now();
+    const iv = setInterval(() => {
+      const v = get();
+      if (v !== null && v !== undefined) { clearInterval(iv); resolve(v); }
+      else if (Date.now() - t0 > limit) { clearInterval(iv); resolve(fallback); }
+    }, 60);
+  });
 
   /* ---------------- i18n ---------------- */
   const t = (key, vars) => {
@@ -62,8 +77,20 @@
   }
   const wait = (n) => new Promise((r) => setTimeout(r, n));
 
+  // A host call must never be able to hang the instrument. WebView2 async host
+  // objects invoked during page load can deadlock on some runtimes, so every
+  // bridge call races a watchdog and falls back to a degraded value.
+  const withTimeout = (promise, limit, fallback) =>
+    Promise.race([
+      Promise.resolve(promise).catch(() => fallback),
+      new Promise((r) => setTimeout(() => r(fallback), limit)),
+    ]);
+
   async function probe() {
-    if (bridge && bridge.probe) return bridge.probe();
+    if (bridge && bridge.probe) {
+      try { return await bridge.probe(); }
+      catch (e) { logLine(null, "bridge.probe rejected: " + (e && e.message ? e.message : e), "err"); }
+    }
     return {
       cpu: "synthetic host", cores: 16, threads: 32, ramGb: 32,
       gpu: "synthetic gpu", gmp: "n/a", engine: "not attached",
@@ -72,7 +99,13 @@
 
   async function boot() {
     bootStart = performance.now();
-    const p = await probe();
+    const p = state.mode === "real"
+      ? await waitFor(() => hostInfo, 4000, {
+          cpu: "host info unavailable", cores: 0, threads: 0, ramGb: 0,
+          gpu: "n/a", gmp: "n/a", engine: "n/a",
+        })
+      : { cpu: "synthetic host", cores: 16, threads: 32, ramGb: 32,
+          gpu: "synthetic gpu", gmp: "n/a", engine: "not attached" };
     bootLine("PiForge self-check", "hd");
     bootLine(bl("probe") + " … " + p.cpu + " · " + p.cores + "c/" + p.threads + "t · " + p.ramGb + " GB");
     await wait(220);
@@ -82,14 +115,18 @@
     await wait(200);
     bootLine(bl("selftest") + " …");
     let st = "ok", detail = "pass";
-    if (bridge && bridge.selftest) {
-      try { detail = (await bridge.selftest()) ? "pass" : "FAIL"; if (detail !== "pass") st = "fail"; }
-      catch (e) { detail = "unavailable"; st = "warn"; }
+    if (state.mode === "real") {
+      const r = await waitFor(() => selftestResult, 8000, null);
+      detail = r === true ? "pass" : r === false ? "FAIL" : "unavailable";
+      if (detail === "FAIL") st = "fail";
+      if (detail === "unavailable") st = "warn";
     } else { detail = "unavailable (no engine)"; st = "warn"; }
     bootLine("  → " + detail, st);
     await wait(200);
     bootLine(bl("sensors") + " …");
-    const s = await sensorsOnce();
+    const s = state.mode === "real"
+      ? await waitFor(() => state.sensors, 4000, null)
+      : demoSensors();
     bootLine("  → " + (s && s.available ? s.cores.length + " cores · " + (s.gpu || "gpu n/a") : t("sensorNA")),
       s && s.available ? "ok" : "warn");
     await wait(160);
@@ -117,7 +154,14 @@
 
   /* ---------------- sensors ---------------- */
   async function sensorsOnce() {
-    if (bridge && bridge.sensors) { try { return await bridge.sensors(); } catch (e) { return null; } }
+    if (bridge && bridge.sensors) {
+      return withTimeout(
+        bridge.sensors().catch((e) => {
+          logLine(null, "bridge.sensors rejected: " + (e && e.message ? e.message : e), "err");
+          return null;
+        }),
+        6000, null);
+    }
     return demoSensors();
   }
   function demoSensors() {
@@ -126,7 +170,7 @@
   }
   let sensorTimer = null;
   function startSensorLoop() {
-    if (sensorTimer) return;
+    if (sensorTimer || state.mode === "real") return;
     const tick = async () => {
       const s = await sensorsOnce();
       state.sensors = s;
@@ -192,6 +236,32 @@
       case "race_lane": state.race.push(e); renderRace(); break;
       case "race_done": logLine(null, "race agree=" + e.agree + " over " + e.compared_digits + " digits", e.agree ? "ok" : "err"); break;
       case "bbp": logLine(e.ms, "bbp hex @ " + nf(e.position) + " = " + e.hex, "ok"); break;
+      case "hostinfo": hostInfo = e; break;
+      case "selftest_result": selftestResult = !!e.pass; break;
+      case "sensors":
+        state.sensors = e;
+        renderCores(e);
+        renderSensors(e);
+        break;
+      case "endless":
+        $("#engine-line").textContent = e.phase === "ladder"
+          ? "ENDLESS · PRECISION LADDER"
+          : "ENDLESS · PERPETUAL AUDIT · " + nf(e.resolved || 0) + " DIGITS RESOLVED";
+        break;
+      case "rung":
+        $("#engine-line").textContent = "ENDLESS · RUNG " + e.n + " · " + nf(e.digits) + " DIGITS";
+        break;
+      case "rung_done":
+        logLine(e.ms, "rung " + e.n + " resolved " + nf(e.digits) + " digits in " + ms(e.ms) + " · " + e.checksum, "ok");
+        // Endless mode never emits "done", so the headline measures track the
+        // ladder instead of waiting for a final event that will not come.
+        $("#m-digits").textContent = nf(e.digits);
+        $("#m-digits").classList.remove("idle");
+        $("#m-rate").textContent = (e.digits / (e.ms / 1000) / 1e6).toFixed(2) + "M /s";
+        break;
+      case "audit_sweep":
+        logLine(null, "audit sweep " + nf(e.n) + " complete", "ok");
+        break;
       case "done":
         state.running = false;
         document.body.dataset.state = "done";
@@ -362,35 +432,33 @@
     $("#checksum").textContent = "";
     setRunning(true);
     renderVerdict();
-    if (bridge && bridge.run) { bridge.run(digits, algo, threads); return; }
+    if (bridge) { bridge.send({ cmd: "run", digits, algo, threads, endless: $("#in-endless").checked }); return; }
     demoRun(digits, algo, threads);
   });
   $("#race").addEventListener("click", () => {
     const digits = Math.max(1, parseInt($("#in-digits").value, 10) || 1000000);
     state.race = [];
-    if (bridge && bridge.race) { bridge.race(digits); return; }
+    if (bridge) { bridge.send({ cmd: "race", digits }); return; }
     demoRace(digits);
   });
   $("#abort").addEventListener("click", () => {
-    if (bridge && bridge.abort) bridge.abort();
+    if (bridge) bridge.send({ cmd: "abort" });
     else { state.running = false; document.body.dataset.state = "cancelled"; renderVerdict(); }
   });
   $("#export").addEventListener("click", async () => {
-    if (bridge && bridge.exportDigits) {
-      const p = await bridge.exportDigits();
-      logLine(null, t("exportDone") + " " + p, "ok");
-    } else logLine(null, t("exportDone") + " — " + t("sensorNA"), "warn");
+    if (bridge) bridge.send({ cmd: "export" });
+    else logLine(null, t("exportDone") + " — " + t("sensorNA"), "warn");
   });
   $("#lang").addEventListener("click", () => {
     state.lang = state.lang === "zh" ? "en" : "zh";
     try { localStorage.setItem("pf-lang", state.lang); } catch (e) {}
     applyI18n();
   });
-  $("#win-min").addEventListener("click", () => bridge && bridge.minimize && bridge.minimize());
-  $("#win-close").addEventListener("click", () => bridge && bridge.close && bridge.close());
+  $("#win-min").addEventListener("click", () => bridge && bridge.send({ cmd: "minimize" }));
+  $("#win-close").addEventListener("click", () => bridge && bridge.send({ cmd: "close" }));
   $("#titlebar").addEventListener("pointerdown", (e) => {
     if (e.target.closest("button")) return;
-    if (bridge && bridge.startDrag) bridge.startDrag();
+    if (bridge) bridge.send({ cmd: "drag" });
   });
 
   /* ---------------- demo drivers ---------------- */
@@ -429,12 +497,27 @@
   drawTrace();
   // ?noboot=1 skips the self-check; used by the capture harness and by
   // operators who launch repeatedly. The check itself still runs in real mode.
+  function maybeAutoRun() {
+    const q = new URLSearchParams(location.search).get("autorun");
+    if (!q) return;
+    const n = parseInt(q, 10);
+    if (!Number.isFinite(n) || n < 1) return;
+    $("#in-digits").value = String(n);
+    setTimeout(() => $("#run").click(), 400);
+  }
+
   if (location.search.indexOf("noboot") >= 0) {
     $("#boot").remove();
     $("#app").hidden = false;
     document.body.dataset.state = "idle";
     startSensorLoop();
+    maybeAutoRun();
+  } else if (document.readyState === "complete") {
+    boot().then(maybeAutoRun);
   } else {
-    boot();
+    // Bridge calls issued during page load can deadlock the async host object
+    // proxy on some WebView2 runtimes, so the self-check waits for load before
+    // touching the host at all.
+    window.addEventListener("load", () => boot().then(maybeAutoRun));
   }
 })();

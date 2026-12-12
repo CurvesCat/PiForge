@@ -10,10 +10,45 @@ namespace PiForge;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        // Single instance. A freshly elevated launch can retire stale ones,
+        // which a non-elevated shell cannot do. Orphaned engines from a
+        // crashed host are retired too, otherwise an endless run outlives us.
+        foreach (var name in new[] { "PiForge", "pi_engine" })
+        {
+            foreach (var p in Process.GetProcessesByName(name))
+            {
+                if (p.Id == Environment.ProcessId) continue;
+                try { p.Kill(entireProcessTree: true); } catch { /* best effort */ }
+            }
+        }
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        Application.Run(new MainForm(ParseAutoRun(args)));
+    }
+
+    /// <summary>--run &lt;digits&gt; starts a computation once the surface is ready;
+    /// useful for unattended verification and for recording a run.</summary>
+    private static long? ParseAutoRun(string[] args)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+            if (args[i] == "--run" && long.TryParse(args[i + 1], out var digits)) return digits;
+        return null;
+    }
+
+    /// <summary>Bridge diagnostics. The host runs elevated and headless from
+    /// the operator's point of view, so exceptions are written where they can
+    /// actually be read instead of vanishing into a discarded task.</summary>
+    internal static void Log(string message)
+    {
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "piforge");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "bridge.log"),
+                DateTime.Now.ToString("HH:mm:ss.fff") + " " + message + Environment.NewLine);
+        }
+        catch { /* diagnostics must never break the instrument */ }
     }
 }
 
@@ -23,9 +58,13 @@ public sealed class MainForm : Form
     private readonly WebView2 _web = new();
     private readonly EngineRunner _engine = new();
     private readonly SensorPoller _sensors = new();
+    private readonly long? _autoRun;
+    private readonly Bridge _bridge;
 
-    public MainForm()
+    public MainForm(long? autoRun)
     {
+        _autoRun = autoRun;
+        _bridge = new Bridge(this, _engine, _sensors);
         Text = "PiForge";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
@@ -67,20 +106,93 @@ public sealed class MainForm : Form
         settings.IsStatusBarEnabled = false;
         settings.AreDevToolsEnabled = true;
 
-        _web.CoreWebView2.AddHostObjectToScript("piforge", new Bridge(this, _engine, _sensors));
+        // Page -> host travels as postMessage; host -> page as pushed events.
+        // No COM host objects, so no marshalling failure modes.
+        _web.CoreWebView2.WebMessageReceived += OnWebMessage;
         _engine.LineReceived += Forward;
         _web.CoreWebView2.NavigationCompleted += async (_, _) =>
         {
-            await _web.CoreWebView2.ExecuteScriptAsync(
-                "if (window.chrome && window.chrome.webview) { window.piforge = window.chrome.webview.hostObjects.async.piforge; }");
+            Push(System.Text.Json.JsonSerializer.Serialize(await _bridge.probe()));
+            var ok = await _engine.SelfTest();
+            Push("{\"t\":\"selftest_result\",\"pass\":" + (ok ? "true" : "false") + "}");
         };
-        _web.CoreWebView2.Navigate(new Uri(Path.Combine(FindUiDir(), "index.html")).AbsoluteUri);
+
+        var sensorTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        sensorTimer.Tick += (_, _) =>
+            Push(System.Text.Json.JsonSerializer.Serialize(_sensors.Cached));
+        sensorTimer.Start();
+
+        var url = new Uri(Path.Combine(FindUiDir(), "index.html")).AbsoluteUri;
+        if (_autoRun is long digits) url += "?autorun=" + digits.ToString();
+        _web.CoreWebView2.Navigate(url);
     }
+
+    private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(e.TryGetWebMessageAsString());
+            var root = doc.RootElement;
+            switch (root.GetProperty("cmd").GetString())
+            {
+                case "run":
+                    _engine.Run(root.GetProperty("digits").GetInt64(),
+                        root.GetProperty("algo").GetString() ?? "chudnovsky",
+                        root.GetProperty("threads").GetInt32(),
+                        root.TryGetProperty("endless", out var endless) && endless.GetBoolean());
+                    break;
+                case "race":
+                    _engine.Race(root.GetProperty("digits").GetInt64());
+                    break;
+                case "abort":
+                    _engine.Kill();
+                    Push("{\"t\":\"cancelled\"}");
+                    break;
+                case "export":
+                    Push("{\"t\":\"log\",\"level\":\"info\",\"ms\":0,\"msg\":\"" +
+                         JsonEscape(t_export()) + "\"}");
+                    break;
+                case "minimize":
+                    BeginInvoke(new Action(() => WindowState = FormWindowState.Minimized));
+                    break;
+                case "close":
+                    BeginInvoke(new Action(Close));
+                    break;
+                case "drag":
+                    BeginInvoke(new Action(BeginDrag));
+                    break;
+            }
+        }
+        catch (Exception ex) { Program.Log("webmessage failed: " + ex.Message); }
+    }
+
+    private string t_export() => _engine.Export(Path.Combine(Path.GetTempPath(), "piforge"));
+
+    private void Push(string json) => Forward(json);
+
+    private static string JsonEscape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
     private void Forward(string json)
     {
-        if (_web.CoreWebView2 is null) return;
-        _ = _web.CoreWebView2.ExecuteScriptAsync("window.onEngineEvent(" + json + ");");
+        var script = "window.onEngineEvent(" + json + ");";
+        // Engine stdout arrives on a threadpool thread. Touching CoreWebView2
+        // off the UI thread throws and would take the whole host down, so even
+        // the null check lives inside the marshalled callback.
+        try
+        {
+            if (_web.InvokeRequired)
+            {
+                _web.BeginInvoke(new Action(() =>
+                {
+                    if (_web.CoreWebView2 is not null) _ = _web.CoreWebView2.ExecuteScriptAsync(script);
+                }));
+            }
+            else if (_web.CoreWebView2 is not null)
+            {
+                _ = _web.CoreWebView2.ExecuteScriptAsync(script);
+            }
+        }
+        catch { /* telemetry must never crash the instrument */ }
     }
 
     internal void BeginDrag()
@@ -114,6 +226,7 @@ public sealed class EngineRunner
 {
     private Process? _process;
     private readonly StringBuilder _digits = new();
+    private StreamWriter? _digitSink;
 
     public event Action<string>? LineReceived;
     public string EnginePath { get; } = Resolve();
@@ -134,20 +247,41 @@ public sealed class EngineRunner
     public void Kill()
     {
         try { if (_process is { HasExited: false }) _process.Kill(entireProcessTree: true); } catch { }
+        CloseSink();
+    }
+
+    private void CloseSink()
+    {
+        try { _digitSink?.Dispose(); } catch { }
+        _digitSink = null;
     }
 
     public Task<bool> SelfTest() =>
         RunCapture(new[] { "--selftest" }, line => line.Contains("\"pass\":true", StringComparison.Ordinal));
 
-    public void Run(long digits, string algo, int threads)
+    public void Run(long digits, string algo, int threads, bool endless)
     {
         Kill();
         _digits.Clear();
-        Start(new[]
+        CloseSink();
+        if (endless)
+        {
+            // Endless mode resolves far more digits than memory can hold as a
+            // single string, so the expansion is streamed straight to disk.
+            var dir = Path.Combine(Path.GetTempPath(), "piforge");
+            Directory.CreateDirectory(dir);
+            _digitSink = new StreamWriter(Path.Combine(dir, "pi-endless.txt"), false, new UTF8Encoding(false))
+            {
+                AutoFlush = true,
+            };
+        }
+        var args = new List<string>
         {
             "--algo", algo, "--digits", digits.ToString(),
             "--threads", threads.ToString(), "--verify", "--emit-digits",
-        });
+        };
+        if (endless) args.Add("--endless");
+        Start(args.ToArray());
     }
 
     public void Race(long digits)
@@ -168,6 +302,7 @@ public sealed class EngineRunner
         foreach (var a in args) info.ArgumentList.Add(a);
 
         _process = Process.Start(info);
+        Program.Log("engine start path=" + EnginePath + " proc=" + (_process?.Id.ToString() ?? "null"));
         if (_process is null)
         {
             LineReceived?.Invoke("{\"t\":\"error\",\"msg\":\"failed to start engine\"}");
@@ -190,7 +325,10 @@ public sealed class EngineRunner
         if (i < 0) return;
         var start = i + marker.Length;
         var end = line.IndexOf('"', start);
-        if (end > start) _digits.Append(line, start, end - start);
+        if (end <= start) return;
+        var chunk = line.Substring(start, end - start);
+        _digits.Append(chunk);
+        _digitSink?.Write(chunk);
     }
 
     private static async Task<bool> RunCapture(string[] args, Func<string, bool> ok)
@@ -231,12 +369,50 @@ public sealed class EngineRunner
     }
 }
 
-/// <summary>Polls LibreHardwareMonitor for per-core load, temperatures and GPU state.</summary>
+/// <summary>One sensor snapshot, marshalled to the page under these names.</summary>
+public sealed class SensorSample
+{
+    public string t { get; init; } = "sensors";
+    public bool available { get; init; }
+    public List<double> cores { get; init; } = new();
+    public double? cpuTempC { get; init; }
+    public string? gpu { get; init; }
+    public double? gpuLoad { get; init; }
+    public double? gpuTempC { get; init; }
+    public double? memUsedGb { get; init; }
+}
+
+/// <summary>Polls LibreHardwareMonitor on a background timer and serves the
+/// UI from a cache. First hardware enumeration can take seconds, so a bridge
+/// call must never block on it.</summary>
 public sealed class SensorPoller : IDisposable
 {
     private readonly Computer _computer = new();
+    private readonly System.Threading.Timer _timer;
+    private volatile SensorSample _cache = new() { available = false };
+    private System.Diagnostics.PerformanceCounter[]? _coreCounters;
+
+    private System.Diagnostics.PerformanceCounter?[] CoreCounters()
+    {
+        if (_coreCounters is null)
+        {
+            _coreCounters = new System.Diagnostics.PerformanceCounter?[Environment.ProcessorCount];
+            for (var i = 0; i < _coreCounters.Length; i++)
+            {
+                try
+                {
+                    _coreCounters[i] = new System.Diagnostics.PerformanceCounter(
+                        "Processor", "% Processor Time", i.ToString(), true);
+                }
+                catch { _coreCounters[i] = null; }
+            }
+        }
+        return _coreCounters;
+    }
+
     public bool Available { get; private set; }
     public string? GpuName { get; private set; }
+    public SensorSample Cached => _cache;
 
     public SensorPoller()
     {
@@ -252,9 +428,10 @@ public sealed class SensorPoller : IDisposable
         {
             Available = false;
         }
+        _timer = new System.Threading.Timer(_ => Refresh(), null, 0, 1000);
     }
 
-    public object Sample()
+    private void Refresh()
     {
         var cores = new List<double>();
         double? cpuTemp = null, gpuLoad = null, gpuTemp = null, memUsed = null;
@@ -299,15 +476,26 @@ public sealed class SensorPoller : IDisposable
             catch { /* a sensor failing must never take the instrument down */ }
         }
         if (cores.Count == 0)
+        {
+            // Some platforms expose no per-core load through LibreHardwareMonitor
+            // without its kernel driver. Performance counters need no elevation
+            // and keep the heatmap honest instead of empty.
+            foreach (var c in CoreCounters())
+            {
+                if (c is null) { cores.Add(0); continue; }
+                try { cores.Add(c.NextValue()); } catch { cores.Add(0); }
+            }
+        }
+        if (cores.Count == 0)
             cores = Enumerable.Repeat(0d, Environment.ProcessorCount).ToList();
 
-        return new
+        _cache = new SensorSample
         {
             available = Available,
-            cores,
+            cores = cores,
             cpuTempC = cpuTemp,
             gpu = GpuName,
-            gpuLoad,
+            gpuLoad = gpuLoad,
             gpuTempC = gpuTemp,
             memUsedGb = memUsed,
         };
@@ -315,11 +503,16 @@ public sealed class SensorPoller : IDisposable
 
     public void Dispose()
     {
-        try { _computer.Close(); } catch { }
+        try { _timer.Dispose(); _computer.Close(); } catch { }
     }
 }
 
-/// <summary>The object the instrument page talks to.</summary>
+/// <summary>The object the instrument page talks to. WebView2 exposes host
+/// objects through COM, so the class must be ComVisible with a dual interface;
+/// without it every member lookup fails with 0x80070490 (element not found).
+/// </summary>
+[ClassInterface(ClassInterfaceType.AutoDual)]
+[ComVisible(true)]
 public sealed class Bridge
 {
     private readonly MainForm _form;
@@ -347,6 +540,7 @@ public sealed class Bridge
         try { ramGb = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1073741824.0; } catch { }
         return Task.FromResult<object>(new
         {
+            t = "hostinfo",
             cpu,
             cores = Math.Max(1, Environment.ProcessorCount / 2),
             threads = Environment.ProcessorCount,
@@ -358,8 +552,21 @@ public sealed class Bridge
     }
 
     public Task<bool> selftest() => _engine.SelfTest();
-    public Task<object> sensors() => Task.FromResult(_sensors.Sample());
-    public void run(long digits, string algo, int threads) => _engine.Run(digits, algo, threads);
+    public Task<object> sensors() => Task.FromResult<object>(_sensors.Cached);
+    public void run(long digits, string algo, int threads, bool endless)
+    {
+        Program.Log("bridge.run digits=" + digits + " algo=" + algo + " threads=" + threads + " endless=" + endless);
+        try
+        {
+            _engine.Run(digits, algo, threads, endless);
+            Program.Log("bridge.run dispatched");
+        }
+        catch (Exception ex)
+        {
+            Program.Log("bridge.run threw: " + ex);
+            throw;
+        }
+    }
     public void race(long digits) => _engine.Race(digits);
     public void abort() => _engine.Kill();
 

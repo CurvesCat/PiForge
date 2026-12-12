@@ -21,7 +21,8 @@ memory and throughput in real time without polling.
 | Instrument UI: boot self-check, live digit stream, stage trace, core load, engine log, race, formula | **Implemented, rendered and reviewed** |
 | Hardware sensor integration (LibreHardwareMonitorLib) | **Implemented, degrades honestly without elevation** |
 | Bilingual zh/en with full-English toggle | **Implemented** |
-| End-to-end run inside the host window on hardware | Not yet exercised in this session; host and UI verified separately |
+| Endless mode: precision ladder then perpetual audit | **Implemented** |
+| End-to-end run inside the host window | **Implemented and observed on hardware** |
 
 This repository is being built in the open, component by component. Everything
 marked implemented above is real, compiled and tested; everything else is still
@@ -96,6 +97,21 @@ some throughput cost.
 
 Add `--emit-digits` to receive the expansion as chunked 64 KiB records rather
 than one enormous string.
+
+The desktop host accepts `--run <digits>` to begin a computation as soon as the
+surface is ready, which is what unattended verification and recordings use. It
+enforces a single instance and retires orphaned engine processes on launch.
+
+### Endless mode
+
+With Endless enabled (the default in the interface), the engine never stops
+until it is told to. It climbs a precision ladder, doubling the digit target
+from the requested start up to the engine's 1e9 cap, emitting only the newly
+resolved tail after each rung so the on-screen stream grows monotonically and
+the expansion is simultaneously streamed to disk. Once the cap is reached it
+enters a perpetual BBP audit sweep, so the instrument keeps computing and
+emitting indefinitely. Stopping is always explicit: the Abort control, or
+closing the window.
 
 ## Telemetry protocol
 

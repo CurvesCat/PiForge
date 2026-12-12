@@ -617,6 +617,83 @@ void run_bbp(long long position) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Endless mode                                                        */
+/* ------------------------------------------------------------------ */
+
+// Emits a digit payload in 64 KiB chunks starting at a given offset.
+void emit_digits_chunked(const std::string &s, size_t off) {
+  const size_t chunk = 1u << 16;
+  for (size_t i = off; i < s.size(); i += chunk) {
+    if (g_cancelled.load(std::memory_order_relaxed)) break;
+    std::string part = s.substr(i, chunk);
+    emit(R"({"t":"digits","off":)" + std::to_string(i) + R"(,"data":")" +
+         json_escape(part) + R"("})");
+  }
+}
+
+// Never returns until cancelled. Climbs a precision ladder by doubling the
+// digit target; each rung's expansion extends the previous one, so only the
+// new tail is emitted and the on-screen stream grows monotonically forever.
+// Once the ladder tops out at the engine's digit cap it enters a perpetual
+// BBP audit sweep, so the instrument keeps computing and emitting until it is
+// stopped or closed.
+int run_endless(long start_digits, int threads) {
+  constexpr long LADDER_CAP = 1000000000L;
+  char buf[512];
+  std::snprintf(buf, sizeof buf,
+                R"({"t":"endless","phase":"ladder","start":%ld,"cap":%ld})",
+                start_digits, LADDER_CAP);
+  emit(buf);
+  log_event("info", "endless mode: precision ladder from " +
+                        std::to_string(start_digits) + " doubling to " +
+                        std::to_string(LADDER_CAP) + ", then perpetual audit");
+
+  std::string prev;
+  long target = start_digits;
+  int rung = 0;
+  while (!g_cancelled.load(std::memory_order_relaxed) && target <= LADDER_CAP) {
+    ++rung;
+    std::snprintf(buf, sizeof buf, R"({"t":"rung","n":%d,"digits":%ld})", rung, target);
+    emit(buf);
+    EngineResult r = run_chudnovsky(target, threads);
+    if (!r.ok || g_cancelled.load(std::memory_order_relaxed)) break;
+    if (r.digits.size() > prev.size()) {
+      emit_digits_chunked(r.digits, prev.size());
+      prev = std::move(r.digits);
+    }
+    std::snprintf(buf, sizeof buf,
+                  R"({"t":"rung_done","n":%d,"digits":%ld,"ms":%.3f,"checksum":"%s"})",
+                  rung, target, r.elapsed_ms, r.checksum.c_str());
+    emit(buf);
+    if (target > LADDER_CAP / 2) break;
+    target *= 2;
+  }
+
+  log_event("info", "ladder topped out at " + std::to_string(prev.size()) +
+                        " digits; entering perpetual BBP audit sweep");
+  std::snprintf(buf, sizeof buf,
+                R"({"t":"endless","phase":"audit","resolved":%zu})", prev.size());
+  emit(buf);
+
+  long long pos = 1;
+  long long sweep = 0;
+  while (!g_cancelled.load(std::memory_order_relaxed)) {
+    run_bbp(pos);
+    pos += 997;
+    if (pos > 1000000) {
+      pos = 1;
+      ++sweep;
+      std::snprintf(buf, sizeof buf, R"({"t":"audit_sweep","n":%lld})", sweep);
+      emit(buf);
+    }
+    progress_event("endless", "audit", 100.0, pos, 1000000);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  }
+  emit(R"({"t":"cancelled"})");
+  return 130;
+}
+
+/* ------------------------------------------------------------------ */
 /* CLI                                                                 */
 /* ------------------------------------------------------------------ */
 
@@ -707,6 +784,7 @@ int main(int argc, char **argv) {
   long long position = 1000;
   int threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
   bool verify = false, emit_digits = false, selftest = false, race = false;
+  bool endless = false;
 
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -724,6 +802,7 @@ int main(int argc, char **argv) {
     else if (a == "--verify")        verify = true;
     else if (a == "--emit-digits")   emit_digits = true;
     else if (a == "--selftest")      selftest = true;
+    else if (a == "--endless")       endless = true;
     else if (a == "--race")          { race = true; digits = std::atol(next("--race")); }
     else if (a == "--help" || a == "-h") { print_usage(); return 0; }
     else { std::fprintf(stderr, "unknown argument: %s\n", a.c_str()); print_usage(); return 2; }
@@ -749,6 +828,7 @@ int main(int argc, char **argv) {
 
   if (selftest) return cmd_selftest();
   if (race) return cmd_race(digits, threads);
+  if (endless) return run_endless(digits, threads);
 
   EngineResult res;
   if (algo == "chudnovsky") {

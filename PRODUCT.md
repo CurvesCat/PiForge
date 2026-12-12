@@ -54,7 +54,10 @@ Implemented and verified:
 - Chudnovsky binary splitting, parallelised by segment: 1e6 digits in 957.7 ms across 32 threads, 9.29 MB peak heap.
 - Machin arctangent, as an independent cross-check and as a race baseline.
 - BBP hexadecimal digit extraction at an arbitrary position.
-- NDJSON telemetry events: init, plan, log, progress, verify, race_lane, bbp, digits, done, cancelled, error.
+- NDJSON telemetry events: init, plan, log, progress, verify, race_lane, bbp, digits, done, cancelled, error, plus endless-mode rung, rung_done, audit_sweep, hostinfo, selftest_result and sensors events.
+- Endless mode: a precision ladder doubling from the requested start to the 1e9 cap, emitting only each rung's new tail, then a perpetual BBP audit sweep. It stops only on Abort or window close, which is the owner's stated requirement.
+- Host bridge is push-based: page to host over postMessage, host to page over ExecuteScriptAsync. COM host objects were tried first and abandoned after member dispatch failed with 0x80070490 on this runtime.
+- Single-instance host that retires stale instances and orphaned engines on launch.
 - `--selftest` gates every build. `--verify` cross-checks a real run against the known constant and against Machin.
 - Peak heap measured by hooking GMP's allocator, not by sampling the host process.
 
