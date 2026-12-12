@@ -405,6 +405,7 @@ select option { background: var(--surface-3); color: var(--ink); }
 .racelist { display: grid; gap: 12px; font-size: 13px; }
 .racelist .row { display: grid; grid-template-columns: 96px 1fr 92px; gap: 12px; align-items: center; }
 .racelist .name { color: var(--ink-2); }
+.racelist .sub { font-size: var(--fs-xs); color: var(--ink-3); }
 .racelist .bar { height: 6px; background: var(--surface-3); border-radius: 999px; position: relative; overflow: hidden; }
 .racelist .bar i { position: absolute; inset: 0 auto 0 0; background: var(--ink-3); transition: width 240ms var(--ease); }
 .racelist .row.win .bar i { background: var(--brand); }

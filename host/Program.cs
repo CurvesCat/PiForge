@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using LibreHardwareMonitor.Hardware;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -80,14 +81,15 @@ public sealed class MainForm : Form
     {
         get
         {
-            // DWM only rounds and shadows windows it treats as overlapped, so
-            // the sizing and min/max box styles are required for the rounded
-            // silhouette. The ~7px invisible resize margin they add is folded
-            // back into the client area in WndProc (WM_NCCALCSIZE), otherwise
-            // window-region captures pick up the desktop behind it and it
-            // reads as a stray coloured border.
+            // DWM only rounds windows it treats as overlapped, so the sizing
+            // style is required for the rounded silhouette. The ~7px invisible
+            // resize margin it adds is folded back into the client area in
+            // WndProc (WM_NCCALCSIZE), otherwise window-region captures pick
+            // up the desktop behind it as a stray coloured band. No maximize
+            // box: a maximized borderless window with a folded frame clips at
+            // the screen edges, and the instrument is a fixed desk device.
             var cp = base.CreateParams;
-            cp.Style |= 0x00040000 /* WS_SIZEBOX */ | 0x00020000 /* WS_MINIMIZEBOX */ | 0x00010000 /* WS_MAXIMIZEBOX */;
+            cp.Style |= 0x00040000 /* WS_SIZEBOX */ | 0x00020000 /* WS_MINIMIZEBOX */;
             return cp;
         }
     }
@@ -177,6 +179,7 @@ public sealed class MainForm : Form
         _engine.LineReceived += Forward;
         _web.CoreWebView2.NavigationCompleted += async (_, _) =>
         {
+            FlushPending();
             Push(System.Text.Json.JsonSerializer.Serialize(await _bridge.probe()));
             var ok = await _engine.SelfTest();
             Push("{\"t\":\"selftest_result\",\"pass\":" + (ok ? "true" : "false") + "}");
@@ -221,7 +224,7 @@ public sealed class MainForm : Form
                         root.TryGetProperty("endless", out var endless) && endless.GetBoolean());
                     break;
                 case "race":
-                    _engine.Race(root.GetProperty("digits").GetInt64());
+                    _engine.Race(Math.Clamp(root.GetProperty("digits").GetInt64(), 1, 1_000_000_000L));
                     break;
                 case "abort":
                     _engine.Kill();
@@ -253,25 +256,45 @@ public sealed class MainForm : Form
 
     private void Forward(string json)
     {
-        var script = "window.onEngineEvent(" + json + ");";
         // Engine stdout arrives on a threadpool thread. Touching CoreWebView2
         // off the UI thread throws and would take the whole host down, so even
         // the null check lives inside the marshalled callback.
         try
         {
-            if (_web.InvokeRequired)
-            {
-                _web.BeginInvoke(new Action(() =>
-                {
-                    if (_web.CoreWebView2 is not null) _ = _web.CoreWebView2.ExecuteScriptAsync(script);
-                }));
-            }
-            else if (_web.CoreWebView2 is not null)
-            {
-                _ = _web.CoreWebView2.ExecuteScriptAsync(script);
-            }
+            if (_web.InvokeRequired) _web.BeginInvoke(new Action(() => Deliver(json)));
+            else Deliver(json);
         }
         catch { /* telemetry must never crash the instrument */ }
+    }
+
+    private readonly Queue<string> _pending = new();
+    private readonly object _pendingGate = new();
+    private bool _pageReady;
+
+    private void Deliver(string json)
+    {
+        if (!_pageReady)
+        {
+            // Boot calibration starts before the page exists; hold its lines
+            // and replay them in order once the surface is live, or the
+            // ceremony silently loses its opening act.
+            lock (_pendingGate) { if (_pending.Count < 4096) _pending.Enqueue(json); }
+            return;
+        }
+        try
+        {
+            if (_web.CoreWebView2 is not null)
+                _ = _web.CoreWebView2.ExecuteScriptAsync("window.onEngineEvent(" + json + ");");
+        }
+        catch { /* disposed mid-flight */ }
+    }
+
+    private void FlushPending()
+    {
+        _pageReady = true;
+        string[] backlog;
+        lock (_pendingGate) { backlog = _pending.ToArray(); _pending.Clear(); }
+        foreach (var j in backlog) Deliver(j);
     }
 
     internal void BeginDrag()
@@ -306,6 +329,10 @@ public sealed class EngineRunner
     private Process? _process;
     private readonly StringBuilder _digits = new();
     private StreamWriter? _digitSink;
+    private string? _digitSinkPath;
+    // Lines from a superseded process are dropped in the handlers: Kill()
+    // cannot retract callbacks already queued on the threadpool.
+    private int _runGeneration;
 
     public event Action<string>? LineReceived;
     public string EnginePath { get; } = Resolve();
@@ -325,6 +352,7 @@ public sealed class EngineRunner
 
     public void Kill()
     {
+        Interlocked.Increment(ref _runGeneration);
         try { if (_process is { HasExited: false }) _process.Kill(entireProcessTree: true); } catch { }
         CloseSink();
     }
@@ -353,13 +381,14 @@ public sealed class EngineRunner
             {
                 AutoFlush = true,
             };
+            _digitSinkPath = Path.Combine(dir, "pi-endless.txt");
         }
-        var args = new List<string>
-        {
-            "--algo", algo, "--digits", digits.ToString(),
-            "--threads", threads.ToString(), "--verify", "--emit-digits",
-        };
-        if (endless) args.Add("--endless");
+        var args = new List<string> { "--algo", algo, "--threads", threads.ToString() };
+        // BBP extracts at a position, not a digit count; sending --digits
+        // would leave the engine on its default and the readout stale.
+        if (algo == "bbp") args.AddRange(new[] { "--position", digits.ToString() });
+        else args.AddRange(new[] { "--digits", digits.ToString(), "--verify", "--emit-digits" });
+        if (endless && algo != "bbp") args.Add("--endless");
         Start(args.ToArray());
     }
 
@@ -379,6 +408,7 @@ public sealed class EngineRunner
 
     private void Start(string[] args)
     {
+        var gen = Interlocked.Increment(ref _runGeneration);
         var info = new ProcessStartInfo(EnginePath)
         {
             UseShellExecute = false,
@@ -395,18 +425,43 @@ public sealed class EngineRunner
             LineReceived?.Invoke("{\"t\":\"error\",\"msg\":\"failed to start engine\"}");
             return;
         }
+        var proc = _process;
+        // A crashed engine must not leave the instrument sitting on
+        // "computing" forever: 0 is a clean done, 130 a cancellation,
+        // anything else is a mid-run death the page has to hear about.
+        proc.EnableRaisingEvents = true;
+        proc.Exited += (_, _) =>
+        {
+            if (gen != Volatile.Read(ref _runGeneration)) return;
+            int code;
+            try { code = proc.ExitCode; } catch { return; }
+            if (code != 0 && code != 130)
+                LineReceived?.Invoke("{\"t\":\"error\",\"msg\":\"engine exited unexpectedly, code " + code + "\"}");
+        };
         _process.OutputDataReceived += (_, e) =>
         {
+            if (gen != Volatile.Read(ref _runGeneration)) return;
             if (string.IsNullOrWhiteSpace(e.Data)) return;
-            var line = e.Data;
-            AccumulateDigits(line);
-            LineReceived?.Invoke(line);
+            try
+            {
+                AccumulateDigits(e.Data);
+                LineReceived?.Invoke(e.Data);
+            }
+            catch
+            {
+                // A dead pipe or an exhausted heap must not take the host
+                // down with the threadpool thread that happened to read it.
+            }
         };
         _process.BeginOutputReadLine();
     }
 
     private void AccumulateDigits(string line)
     {
+        // Bulk digit chunks only. Endless runs also emit "sdigits" spigot
+        // fragments interleaved with the ladder output; appending those to
+        // the expansion would silently corrupt the exported file.
+        if (!line.StartsWith("{\"t\":\"digits\"", StringComparison.Ordinal)) return;
         const string marker = "\"data\":\"";
         var i = line.IndexOf(marker, StringComparison.Ordinal);
         if (i < 0) return;
@@ -451,6 +506,10 @@ public sealed class EngineRunner
 
     public string Export(string root)
     {
+        // An endless run never fills _digits — its expansion lives on disk.
+        // Exporting "3." plus an empty buffer would be a lie about a file.
+        if (_digits.Length == 0 && _digitSinkPath is not null && File.Exists(_digitSinkPath))
+            return _digitSinkPath;
         var dir = Path.Combine(root, "exports");
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, "pi-" + _digits.Length.ToString() + "-digits.txt");

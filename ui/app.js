@@ -95,7 +95,7 @@
   const wait = (n) => new Promise((r) => setTimeout(r, n));
 
   let bootDone = false;
-  let bootOk = true;
+  let bootOk = false; // only boot_done may claim the self-check passed
   function bootProgressLine(pct) {
     const el = document.createElement("div");
     el.id = "bootprog";
@@ -216,6 +216,7 @@
         if (state.trace.length > 720) state.trace = state.trace.filter((_, i) => i % 2 === 0);
         state.rungPct = e.pct;
         $("#m-heap").textContent = e.peak_mb.toFixed(2) + " MB";
+        $("#m-heap").classList.remove("idle");
         if (e.stage === "series" && e.total) { state.term = e.done; renderTermNote(); }
         drawTrace();
         break;
@@ -223,7 +224,8 @@
         state.rungTarget = e.digits;
         state.resolvedAtRungStart = state.resolvedCount;
         state.rungPct = 0;
-        $("#engine-line").textContent = "ENDLESS · RUNG " + e.n + " · " + nf(e.digits) + " DIGITS";
+        state.endlessPhase = "rung";
+        setEngineLine("rungLine", { n: e.n, d: e.digits });
         break;
       case "digits": break; // bulk expansion feeds the export sink, not the live stream
       case "sdigits": pushStreamChars(e.data); break;
@@ -267,10 +269,6 @@
         setEngineLine(e.phase === "ladder" ? "endlessLadder" : "endlessAudit",
           { n: e.resolved || 0 });
         break;
-      case "rung":
-        state.endlessPhase = "rung";
-        setEngineLine("rungLine", { n: e.n, d: e.digits });
-        break;
       case "rung_done":
         logLine(e.ms, "rung " + e.n + " resolved " + nf(e.digits) + " digits in " + ms(e.ms) + " · " + e.checksum, "ok");
         // Endless mode never emits "done", so the headline measures track the
@@ -297,9 +295,10 @@
         }
         if (typeof e.digits_per_sec === "number") {
           $("#m-rate").textContent = (e.digits_per_sec / 1e6).toFixed(2) + "M /s";
+          $("#m-rate").classList.remove("idle");
         }
-        if (typeof e.ms === "number") $("#m-elapsed").textContent = ms(e.ms);
-        if (typeof e.peak_mb === "number") $("#m-heap").textContent = e.peak_mb.toFixed(2) + " MB";
+        if (typeof e.ms === "number") { $("#m-elapsed").textContent = ms(e.ms); $("#m-elapsed").classList.remove("idle"); }
+        if (typeof e.peak_mb === "number") { $("#m-heap").textContent = e.peak_mb.toFixed(2) + " MB"; $("#m-heap").classList.remove("idle"); }
         if (e.checksum) $("#checksum").textContent = "FNV-1a " + e.checksum;
         renderVerdict();
         break;
@@ -432,7 +431,8 @@
     const best = Math.min(...state.race.map((r) => r.ms));
     el.innerHTML = state.race.map((r) =>
       '<div class="row' + (r.ms === best ? " win" : "") + '">' +
-      '<span class="name">' + escapeHtml(r.algo) + "</span>" +
+      '<span class="name">' + escapeHtml(r.algo) +
+      (r.digits ? '<br><span class="sub">' + nf(r.digits) + " d</span>" : "") + "</span>" +
       '<span class="bar"><i style="width:' + ((r.ms / max) * 100).toFixed(1) + '%"></i></span>' +
       '<span class="ms">' + ms(r.ms) + "</span></div>").join("");
   }
@@ -523,18 +523,31 @@
     $("#in-threads").value = String(threads);
     state.trace = []; state.race = [];
     $("#stream").innerHTML = "3.";
+    // The rolling window must reset with the visible stream, or a second run
+    // opens with a "…" marker claiming digits that are no longer there.
+    state.streamBuf = ""; state.streamTotal = 0;
     $("#checksum").textContent = "";
     state.runStartMs = performance.now();
     state.rungPct = 0;
     state.resolvedAtRungStart = 0;
     state.resolvedCount = 0;
+    $("#m-digits").textContent = "0";
+    $("#m-digits").classList.add("idle");
+    $("#m-rate").textContent = "—";
+    $("#m-rate").classList.add("idle");
+    $("#m-elapsed").textContent = "—";
+    $("#m-elapsed").classList.add("idle");
+    $("#m-heap").textContent = "—";
+    $("#m-heap").classList.add("idle");
+    $("#m-rung").textContent = "—";
     setRunning(true);
     renderVerdict();
     if (bridge) { bridge.send({ cmd: "run", digits, algo, threads, endless: $("#in-endless").checked }); return; }
     demoRun(digits, algo, threads);
   });
   $("#race").addEventListener("click", () => {
-    const digits = Math.max(1, parseInt($("#in-digits").value, 10) || 1000000);
+    const digits = Math.max(1, Math.min(1e9, parseInt($("#in-digits").value, 10) || 1000000));
+    $("#in-digits").value = String(digits);
     state.race = [];
     if (bridge) { bridge.send({ cmd: "race", digits }); return; }
     demoRace(digits);

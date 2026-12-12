@@ -359,6 +359,7 @@ std::string fnv1a_hex(const std::string &s) {
 }
 
 EngineResult run_chudnovsky(long digits, int threads) {
+  const double t_run = now_ms();  // run duration, not time since process start
   EngineResult res;
   const long long n_terms = required_terms(digits);
   const unsigned long m = static_cast<unsigned long>(digits + GUARD_DIGITS);
@@ -531,7 +532,7 @@ EngineResult run_chudnovsky(long digits, int threads) {
   }
 
   res.digits = full.substr(1, static_cast<size_t>(digits));
-  res.elapsed_ms = now_ms();
+  res.elapsed_ms = now_ms() - t_run;
   res.checksum = fnv1a_hex(res.digits);
   res.ok = true;
   progress_event("chudnovsky", "verify", 99.0, 0, 0);
@@ -564,6 +565,7 @@ void arctan_reciprocal(mpz_t res, unsigned long x, mpz_srcptr scale) {
 }
 
 EngineResult run_machin(long digits) {
+  const double t_run = now_ms();
   EngineResult res;
   log_event("info", "Machin formula: pi/4 = 4*arctan(1/5) - arctan(1/239)");
 
@@ -585,14 +587,16 @@ EngineResult run_machin(long digits) {
     return res;
   }
   std::string full(str);
-  std::free(str);
+  // mpz_get_str hands back a buffer from GMP's allocator; freeing it through
+  // the CRT would leak the accounting and inflate every later heap reading.
+  gmp_free(str, mpz_sizeinbase(pi.v, 10) + 2);
 
   if (full.size() < static_cast<size_t>(digits) + 1 || full[0] != '3') {
     log_event("error", "machin produced an unexpected expansion");
     return res;
   }
   res.digits = full.substr(1, static_cast<size_t>(digits));
-  res.elapsed_ms = now_ms();
+  res.elapsed_ms = now_ms() - t_run;
   res.checksum = fnv1a_hex(res.digits);
   res.ok = true;
   progress_event("machin", "done", 100.0, 0, 0);
@@ -868,7 +872,6 @@ int cmd_bootcal(int threads) {
   bline("", "probing cpu topology … " +
                 std::to_string(std::thread::hardware_concurrency()) +
                 " logical threads, " + std::to_string(threads) + " workers");
-  bline("ok", "  → affinity mask accepted, worker pool sized");
   char vb[160];
   std::snprintf(vb, sizeof vb, "loading gmp %d.%d.%d", __GNU_MP_VERSION,
                 __GNU_MP_VERSION_MINOR, __GNU_MP_VERSION_PATCHLEVEL);
@@ -985,21 +988,23 @@ int cmd_race(long digits, int threads) {
   log_event("info", "race: machin capped at " + std::to_string(cap) +
                         " digits to keep the comparison finishable");
 
-  struct Lane { std::string algo; double ms; std::string checksum; bool ok; };
+  struct Lane { std::string algo; double ms; std::string checksum; bool ok; long long digits; };
   std::vector<Lane> lanes;
 
   EngineResult c = run_chudnovsky(digits, threads);
-  lanes.push_back({"chudnovsky", c.elapsed_ms, c.checksum, c.ok});
+  lanes.push_back({"chudnovsky", c.elapsed_ms, c.checksum, c.ok, digits});
 
   EngineResult m = run_machin(cap);
-  lanes.push_back({"machin", m.elapsed_ms, m.checksum, m.ok});
+  lanes.push_back({"machin", m.elapsed_ms, m.checksum, m.ok, cap});
 
   run_bbp(std::min<long long>(digits, 1000000));
 
   for (const Lane &l : lanes) {
+    // Digits per lane ride along: machin runs at a capped width, and a bar
+    // chart that hides that would present an unfair race as a fair one.
     std::snprintf(buf, sizeof buf,
-                  R"({"t":"race_lane","algo":"%s","ms":%.3f,"checksum":"%s","ok":%s})",
-                  l.algo.c_str(), l.ms, l.checksum.c_str(), l.ok ? "true" : "false");
+                  R"({"t":"race_lane","algo":"%s","ms":%.3f,"checksum":"%s","ok":%s,"digits":%lld})",
+                  l.algo.c_str(), l.ms, l.checksum.c_str(), l.ok ? "true" : "false", l.digits);
     emit(buf);
   }
   // Prefix agreement is the meaningful cross-check when digit counts differ.

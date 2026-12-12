@@ -32,13 +32,40 @@ The Apple-restyle pass and the honest window silhouette.
 
 ### Packaging
 
-- `tools/package-release.sh` bundles the self-contained single-file host, so
-  the zip needs no installed .NET runtime.
-- The engine is staged at `build/pi_engine.exe` inside the bundle, matching
-  the path the host actually resolves; the previous `engine/` layout made
-  extracted bundles fail to find the engine.
+- `tools/package-release.sh` publishes the self-contained single-file host
+  itself, so a bundle can never lag the code, and stages the engine at
+  `build/pi_engine.exe` — the path the host actually resolves; the previous
+  `engine/` layout made extracted bundles fail to find the engine.
 - Release directory selection switched from lexicographic to version sort
   (`Release9` no longer outranks `Release17`).
+
+### Audit fixes (pre-release review)
+
+- Engine: `run_machin` freed `mpz_get_str`'s buffer through the CRT instead
+  of GMP's allocator hook, inflating every later heap reading. Run durations
+  are now measured per run instead of since process start, so throughput
+  figures are honest. The self-check no longer prints an affinity-mask
+  "pass" that was never probed.
+- Engine: `race_lane` telemetry carries each lane's digit count; the race
+  chart shows it, so the capped Machin lane can no longer read as a fair
+  contest at full width.
+- Host: endless-mode digit accumulation accepts only bulk `digits` records;
+  spigot `sdigits` fragments previously interleaved into `pi-endless.txt`
+  and would have corrupted the exported expansion.
+- Host: engine stdout handling is generation-guarded and exception-safe; a
+  dead pipe or an OOM line can no longer take the host down. An engine that
+  exits with an unexpected code now reports an `error` event instead of
+  leaving the instrument stuck on "computing".
+- Host: export in endless mode returns the on-disk expansion instead of
+  writing a "3." stub file; the race command clamps its digit input; BBP
+  runs now send `--position` so the target field means what it says; boot
+  telemetry emitted before the page exists is buffered and replayed instead
+  of dropped; the maximizable style was dropped (a maximized borderless
+  window with a folded frame clips at the screen edges).
+- UI: the self-check verdict starts false and only `boot_done` may set it;
+  the duplicate `rung` case (which froze the header in English) is merged;
+  starting a run clears the rolling stream window and all readouts, so a
+  second run cannot inherit the first run's numbers.
 
 ## v0.3.0 — 2026-12-12
 

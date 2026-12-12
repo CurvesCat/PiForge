@@ -4,33 +4,28 @@
 #
 #   ./tools/package-release.sh [version-tag]
 #
-# Prerequisites: engine built (engine/build.sh), host published self-contained
-# (dotnet publish host/PiForge.csproj -c Release -r win-x64 --self-contained
-#  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-#  -o publish/single), and third-party assets fetched (tools/fetch-vendor.sh)
-# so the UI runs offline.
+# Prerequisites: engine built (engine/build.sh) and third-party assets fetched
+# (tools/fetch-vendor.sh) so the UI runs offline. The host is published fresh
+# inside this script so a bundle can never lag the code behind it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TAG="${1:-dev}"
 STAGE="$ROOT/dist/piforge-windows-x64"
-# Version sort, not lexicographic: Release9 must not outrank Release17.
-HOST_BIN="$(ls -d "$ROOT"/host/bin/Release* 2>/dev/null | sort -V | tail -1)"
-SINGLE="$ROOT/publish/single/PiForge.exe"
 
 if [ ! -f "$ROOT/build/pi_engine.exe" ]; then
   echo "error: build/pi_engine.exe missing; run engine/build.sh first" >&2
-  exit 1
-fi
-if [ ! -f "$SINGLE" ]; then
-  echo "error: publish/single/PiForge.exe missing; run the dotnet publish" >&2
-  echo "       command from the header comment first" >&2
   exit 1
 fi
 if [ ! -d "$ROOT/ui/vendor/katex" ]; then
   echo "error: ui/vendor missing; run tools/fetch-vendor.sh first" >&2
   exit 1
 fi
+
+SINGLE="$ROOT/publish/bundle/PiForge.exe"
+dotnet publish "$ROOT/host/PiForge.csproj" -c Release -r win-x64 --self-contained \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+  -p:EnableCompressionInSingleFile=true -o "$ROOT/publish/bundle" --nologo -v q
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/build" "$STAGE/host" "$STAGE/ui"
