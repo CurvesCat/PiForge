@@ -24,6 +24,9 @@
     rungPct: 0,
     resolvedAtRungStart: 0,
     resolvedCount: 0,
+    streamBuf: "",
+    streamTotal: 0,
+    hostThreads: 0,
   };
   // Page -> host travels as postMessage; host -> page arrives as pushed
   // events. No COM host objects are involved, which keeps the bridge free of

@@ -677,11 +677,13 @@ int run_endless(long start_digits, int threads) {
       // the strongest statement this instrument makes.
       std::lock_guard<std::mutex> lock(g_spig_mutex);
       const size_t sp = g_spig_emitted.size() > 1 ? g_spig_emitted.size() - 1 : 0;
-      const size_t m = std::min(sp, r.digits.size());
-      const bool agree = m == 0 || g_spig_emitted.compare(1, m, r.digits, 0, m) == 0;
+      // Compare against prev: r.digits was moved into it above, so reading
+      // r.digits here would compare an empty string and always report zero.
+      const size_t m = std::min(sp, prev.size());
+      const bool agree = m == 0 || g_spig_emitted.compare(1, m, prev, 0, m) == 0;
       std::snprintf(buf, sizeof buf,
-                    R"({"t":"stream_verify","compared":%zu,"agree":%s})", m,
-                    agree ? "true" : "false");
+                    R"({"t":"stream_verify","compared":%zu,"agree":%s,"spig":%zu})", m,
+                    agree ? "true" : "false", g_spig_emitted.size());
       emit(buf);
     }
     std::snprintf(buf, sizeof buf,
