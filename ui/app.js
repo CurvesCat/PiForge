@@ -1,0 +1,440 @@
+/* PiForge UI runtime.
+   Real mode: the .NET host injects window.piforge and pushes engine events.
+   Demo mode: no host attached. The digit stream is still computed for real by
+   an in-page BigInt Machin; engine telemetry is synthetic and is labelled as
+   such in the status bar. */
+(function () {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const I18N = window.PF_I18N;
+
+  const state = {
+    lang: "en",
+    mode: "real",
+    digits: "",
+    trace: [],
+    race: [],
+    running: false,
+    verified: "skipped",
+    sensors: null,
+    term: 0,
+    terms: 0,
+  };
+  const bridge = window.piforge || null;
+  if (!bridge) state.mode = "demo";
+
+  /* ---------------- i18n ---------------- */
+  const t = (key, vars) => {
+    let s = (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+    if (vars) for (const k in vars) s = s.replace("{" + k + "}", vars[k]);
+    return s;
+  };
+  const bl = (key) => t("bootLines")[key] || key;
+
+  function applyI18n() {
+    document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    $("#lang").textContent = state.lang === "zh" ? "EN" : "中文";
+    $("#lang").title = t("langTitle");
+    $("#boot-hint").textContent = t("bootHint");
+    $("#boot-skip").textContent = t("bootSkip");
+    renderVerdict();
+    renderRace();
+    renderTermNote();
+  }
+
+  /* ---------------- formatting ---------------- */
+  const nf = (n) => Number(n).toLocaleString(state.lang === "zh" ? "zh-CN" : "en-US");
+  const ms = (v) => (v < 1000 ? v.toFixed(1) + " ms" : (v / 1000).toFixed(2) + " s");
+
+  /* ---------------- boot self-check ---------------- */
+  const bootlog = $("#bootlog");
+  let bootStart = 0;
+  function bootLine(text, cls) {
+    const el = document.createElement("div");
+    const stamp = ((performance.now() - bootStart) / 1000).toFixed(3).padStart(7, "0");
+    el.innerHTML = '<span class="t">[ ' + stamp + " ]</span> " +
+      '<span class="' + (cls || "") + '">' + text + "</span>";
+    bootlog.appendChild(el);
+    bootlog.scrollTop = bootlog.scrollHeight;
+  }
+  const wait = (n) => new Promise((r) => setTimeout(r, n));
+
+  async function probe() {
+    if (bridge && bridge.probe) return bridge.probe();
+    return {
+      cpu: "synthetic host", cores: 16, threads: 32, ramGb: 32,
+      gpu: "synthetic gpu", gmp: "n/a", engine: "not attached",
+    };
+  }
+
+  async function boot() {
+    bootStart = performance.now();
+    const p = await probe();
+    bootLine("PiForge self-check", "hd");
+    bootLine(bl("probe") + " … " + p.cpu + " · " + p.cores + "c/" + p.threads + "t · " + p.ramGb + " GB");
+    await wait(220);
+    bootLine(bl("gmp") + " … " + p.gmp, p.gmp === "n/a" ? "warn" : "ok");
+    await wait(180);
+    bootLine(bl("fft") + " … " + (p.gmp === "n/a" ? "skipped" : "threshold 32 limbs"), p.gmp === "n/a" ? "warn" : "ok");
+    await wait(200);
+    bootLine(bl("selftest") + " …");
+    let st = "ok", detail = "pass";
+    if (bridge && bridge.selftest) {
+      try { detail = (await bridge.selftest()) ? "pass" : "FAIL"; if (detail !== "pass") st = "fail"; }
+      catch (e) { detail = "unavailable"; st = "warn"; }
+    } else { detail = "unavailable (no engine)"; st = "warn"; }
+    bootLine("  → " + detail, st);
+    await wait(200);
+    bootLine(bl("sensors") + " …");
+    const s = await sensorsOnce();
+    bootLine("  → " + (s && s.available ? s.cores.length + " cores · " + (s.gpu || "gpu n/a") : t("sensorNA")),
+      s && s.available ? "ok" : "warn");
+    await wait(160);
+    bootLine(bl("ready"), "hd");
+    await wait(340);
+    $("#boot").classList.add("exit");
+    $("#app").hidden = false;
+    $("#app").classList.add("reveal");
+    document.body.dataset.state = "idle";
+    setTimeout(() => { $("#boot").remove(); }, 760);
+    startSensorLoop();
+  }
+
+  $("#boot-skip").addEventListener("click", () => {
+    $("#boot").classList.add("exit");
+    $("#app").hidden = false;
+    $("#app").classList.add("reveal");
+    document.body.dataset.state = "idle";
+    setTimeout(() => { const b = $("#boot"); if (b) b.remove(); }, 760);
+    startSensorLoop();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("#boot")) $("#boot-skip").click();
+  });
+
+  /* ---------------- sensors ---------------- */
+  async function sensorsOnce() {
+    if (bridge && bridge.sensors) { try { return await bridge.sensors(); } catch (e) { return null; } }
+    return demoSensors();
+  }
+  function demoSensors() {
+    const cores = Array.from({ length: 32 }, () => 4 + Math.random() * 10);
+    return { available: false, cores, cpuTempC: null, gpu: null, gpuLoad: null, memUsedGb: null };
+  }
+  let sensorTimer = null;
+  function startSensorLoop() {
+    if (sensorTimer) return;
+    const tick = async () => {
+      const s = await sensorsOnce();
+      state.sensors = s;
+      renderCores(s);
+      renderSensors(s);
+    };
+    tick();
+    sensorTimer = setInterval(tick, 1000);
+  }
+
+  function renderCores(s) {
+    const wrap = $("#cores");
+    if (!s || !s.cores) return;
+    if (wrap.childElementCount !== s.cores.length) {
+      wrap.innerHTML = "";
+      s.cores.forEach(() => wrap.appendChild(document.createElement("i")));
+    }
+    const cells = wrap.children;
+    // An unavailable sensor must not paint data-shaped colour: the grid stays
+    // neutral and the note below carries the truth.
+    if (!s.available) {
+      for (let i = 0; i < cells.length; i++) {
+        cells[i].style.background = "";
+        cells[i].title = "";
+      }
+      return;
+    }
+    for (let i = 0; i < s.cores.length; i++) {
+      const v = Math.max(0, Math.min(100, s.cores[i] || 0));
+      cells[i].style.background = "rgba(233,196,106," + (0.05 + (v / 100) * 0.85).toFixed(3) + ")";
+      cells[i].title = "core " + i + " · " + Math.round(v) + "%";
+    }
+  }
+  function renderSensors(s) {
+    const el = $("#sensors");
+    if (!s || !s.available) { el.innerHTML = '<span class="na">' + t("coresNA") + "</span>"; return; }
+    const row = (k, v) => "<span>" + k + "</span><span>" + (v == null ? t("sensorNA") : v) + "</span>";
+    el.innerHTML =
+      row("cpu", s.cpuTempC == null ? null : s.cpuTempC.toFixed(0) + " °C") +
+      row("gpu", s.gpuLoad == null ? null : Math.round(s.gpuLoad) + "%") +
+      row("mem", s.memUsedGb == null ? null : s.memUsedGb.toFixed(1) + " GB") +
+      row("gpu", s.gpuTempC == null ? null : s.gpuTempC.toFixed(0) + " °C");
+  }
+
+  /* ---------------- engine events ---------------- */
+  window.onEngineEvent = function (e) {
+    if (typeof e === "string") { try { e = JSON.parse(e); } catch (err) { return; } }
+    switch (e.t) {
+      case "log": logLine(e.ms, e.msg, e.level); break;
+      case "plan": state.terms = e.terms; state.term = 0; renderTermNote(); break;
+      case "progress":
+        state.trace.push({ ms: e.ms, pct: e.pct, heap: e.peak_mb, stage: e.stage });
+        $("#m-elapsed").textContent = ms(e.ms);
+        $("#m-heap").textContent = e.peak_mb.toFixed(2) + " MB";
+        if (e.stage === "series" && e.total) { state.term = e.done; renderTermNote(); }
+        drawTrace();
+        break;
+      case "digits": appendDigits(e.data); break;
+      case "verify":
+        state.verified = e.known_constant && e.machin_agree ? "pass" : "fail";
+        renderVerdict();
+        break;
+      case "race_lane": state.race.push(e); renderRace(); break;
+      case "race_done": logLine(null, "race agree=" + e.agree + " over " + e.compared_digits + " digits", e.agree ? "ok" : "err"); break;
+      case "bbp": logLine(e.ms, "bbp hex @ " + nf(e.position) + " = " + e.hex, "ok"); break;
+      case "done":
+        state.running = false;
+        document.body.dataset.state = "done";
+        state.verified = e.verified || "skipped";
+        $("#m-digits").textContent = nf(e.digits);
+        $("#m-digits").classList.remove("idle");
+        $("#m-rate").textContent = (e.digits_per_sec / 1e6).toFixed(2) + "M /s";
+        $("#m-elapsed").textContent = ms(e.ms);
+        $("#m-heap").textContent = e.peak_mb.toFixed(2) + " MB";
+        $("#checksum").textContent = "FNV-1a " + e.checksum;
+        if (e.prefix && !state.digits) appendDigits(e.prefix.slice(2));
+        renderVerdict();
+        break;
+      case "cancelled":
+        state.running = false;
+        document.body.dataset.state = "cancelled";
+        state.verified = "skipped";
+        renderVerdict();
+        break;
+      case "error":
+        state.running = false;
+        document.body.dataset.state = "failed";
+        state.verified = "fail";
+        renderVerdict();
+        logLine(null, e.msg || "engine error", "err");
+        break;
+    }
+  };
+
+  function logLine(msv, msg, level) {
+    const el = document.createElement("div");
+    const cls = level === "error" ? "err" : level === "warn" ? "warn" : level === "info" && /verify|pass/i.test(msg) ? "ok" : "";
+    el.innerHTML = (msv != null ? '<span class="t">[' + (msv / 1000).toFixed(3).padStart(7, "0") + "]</span> " : "") +
+      '<span class="' + cls + '">' + escapeHtml(msg) + "</span>";
+    const log = $("#log");
+    log.appendChild(el);
+    while (log.childElementCount > 400) log.removeChild(log.firstChild);
+    log.scrollTop = log.scrollHeight;
+  }
+  const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  /* ---------------- digit stream ---------------- */
+  function appendDigits(chunk) {
+    const stream = $("#stream");
+    const was = state.digits.length;
+    state.digits += chunk;
+    if (was === 0) {
+      stream.innerHTML = "";
+      stream.appendChild(document.createTextNode("3."));
+    }
+    const span = document.createElement("span");
+    span.className = "fresh";
+    span.textContent = chunk;
+    const prev = stream.querySelector(".fresh");
+    if (prev) prev.className = "";
+    stream.appendChild(span);
+    while (stream.childNodes.length > 40) stream.removeChild(stream.childNodes[1]);
+  }
+
+  /* in-page BigInt Machin, used only when no engine is attached */
+  function atanRecip(x, scale) {
+    const xs = BigInt(x), x2 = xs * xs;
+    let p = scale / xs, acc = 0n, k = 1n, i = 0n;
+    while (p > 0n) {
+      const term = p / k;
+      if (term === 0n) break;
+      acc = i % 2n === 0n ? acc + term : acc - term;
+      p = p / x2; k += 2n; i += 1n;
+    }
+    return acc;
+  }
+  function jsPi(digits) {
+    const scale = 10n ** BigInt(digits + 10);
+    const pi = 16n * atanRecip(5, scale) - 4n * atanRecip(239, scale);
+    return pi.toString().slice(0, digits + 1).slice(1);
+  }
+
+  /* ---------------- stage trace ---------------- */
+  const canvas = $("#trace");
+  function drawTrace() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = 150;
+    if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const data = state.trace;
+    const ink3 = "#8e8a82", line = "rgba(232,228,220,0.10)", accent = "#e9c46a";
+    ctx.strokeStyle = line; ctx.lineWidth = 1;
+    for (let g = 0; g <= 4; g++) {
+      const y = Math.round(h - (h * g) / 4) + 0.5;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+    ctx.fillStyle = ink3; ctx.font = "10px 'Spline Sans Mono', monospace";
+    ctx.fillText("100%", 4, 12); ctx.fillText("0%", 4, h - 4);
+    if (data.length < 2) return;
+    const tMax = Math.max(1, data[data.length - 1].ms);
+    const heapMax = Math.max(1, ...data.map((d) => d.heap || 0));
+    const X = (m) => (m / tMax) * (w - 8) + 4;
+    const Y = (p) => h - (p / 100) * (h - 14) - 4;
+    ctx.strokeStyle = "rgba(232,228,220,0.30)"; ctx.lineWidth = 1;
+    ctx.beginPath();
+    data.forEach((d, i) => { const x = X(d.ms), y = Y((d.heap / heapMax) * 100); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+    ctx.strokeStyle = accent; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    data.forEach((d, i) => { const x = X(d.ms), y = Y(d.pct); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+    ctx.fillStyle = ink3;
+    ctx.fillText(tMax.toFixed(0) + " ms", w - 52, h - 4);
+    $("#trace-legend").innerHTML =
+      '<span><i style="background:' + accent + '"></i>' + t("legendProgress") + "</span>" +
+      '<span><i style="background:rgba(232,228,220,0.30)"></i>' + t("legendHeap") + "</span>";
+  }
+
+  /* ---------------- race ---------------- */
+  function renderRace() {
+    const el = $("#race-list");
+    if (!state.race.length) { el.innerHTML = '<div class="empty">' + t("raceEmpty") + "</div>"; return; }
+    const max = Math.max(...state.race.map((r) => r.ms));
+    const best = Math.min(...state.race.map((r) => r.ms));
+    el.innerHTML = state.race.map((r) =>
+      '<div class="row' + (r.ms === best ? " win" : "") + '">' +
+      '<span class="name">' + escapeHtml(r.algo) + "</span>" +
+      '<span class="bar"><i style="width:' + ((r.ms / max) * 100).toFixed(1) + '%"></i></span>' +
+      '<span class="ms">' + ms(r.ms) + "</span></div>").join("");
+  }
+
+  /* ---------------- verdict / notes ---------------- */
+  function renderVerdict() {
+    const el = $("#verdict");
+    let key = "verdictIdle", v = "skipped";
+    const st = document.body.dataset.state;
+    if (st === "computing") { key = "verdictRunning"; v = "skipped"; }
+    else if (st === "verifying") { key = "verdictVerifying"; v = "skipped"; }
+    else if (st === "cancelled") { key = "verdictCancelled"; v = "skipped"; }
+    else if (st === "done" || st === "failed") {
+      v = state.verified;
+      key = v === "pass" ? "verdictPass" : v === "fail" ? "verdictFail" : "verdictSkipped";
+    }
+    el.dataset.v = v;
+    el.textContent = t(key) + (state.mode === "demo" ? " · " + t("demoBanner") : "");
+  }
+  function renderTermNote() {
+    $("#term-note").textContent = t("termNote", { k: nf(state.term), n: nf(state.terms) });
+  }
+
+  /* ---------------- formula ---------------- */
+  function renderFormula() {
+    const tex = "\\frac{1}{\\pi} = 12 \\sum_{k=0}^{\\infty} \\frac{(-1)^k\\, (6k)!\\, (13591409 + 545140134\\,k)}{(3k)!\\, (k!)^3\\, 640320^{3k+3/2}}";
+    if (window.katex) katex.render(tex, $("#formula"), { displayMode: true, throwOnError: false });
+    else $("#formula").textContent = tex;
+  }
+
+  /* ---------------- controls ---------------- */
+  function setRunning(on) {
+    state.running = on;
+    document.body.dataset.state = on ? "computing" : document.body.dataset.state;
+    $("#run").disabled = on;
+    $("#race").disabled = on;
+  }
+  $("#run").addEventListener("click", () => {
+    const digits = Math.max(1, Math.min(1e9, parseInt($("#in-digits").value, 10) || 1000000));
+    const algo = $("#in-algo").value;
+    const threads = Math.max(1, Math.min(64, parseInt($("#in-threads").value, 10) || 32));
+    state.digits = ""; state.trace = []; state.race = [];
+    $("#stream").innerHTML = "3.";
+    $("#checksum").textContent = "";
+    setRunning(true);
+    renderVerdict();
+    if (bridge && bridge.run) { bridge.run(digits, algo, threads); return; }
+    demoRun(digits, algo, threads);
+  });
+  $("#race").addEventListener("click", () => {
+    const digits = Math.max(1, parseInt($("#in-digits").value, 10) || 1000000);
+    state.race = [];
+    if (bridge && bridge.race) { bridge.race(digits); return; }
+    demoRace(digits);
+  });
+  $("#abort").addEventListener("click", () => {
+    if (bridge && bridge.abort) bridge.abort();
+    else { state.running = false; document.body.dataset.state = "cancelled"; renderVerdict(); }
+  });
+  $("#export").addEventListener("click", async () => {
+    if (bridge && bridge.exportDigits) {
+      const p = await bridge.exportDigits();
+      logLine(null, t("exportDone") + " " + p, "ok");
+    } else logLine(null, t("exportDone") + " — " + t("sensorNA"), "warn");
+  });
+  $("#lang").addEventListener("click", () => {
+    state.lang = state.lang === "zh" ? "en" : "zh";
+    try { localStorage.setItem("pf-lang", state.lang); } catch (e) {}
+    applyI18n();
+  });
+  $("#win-min").addEventListener("click", () => bridge && bridge.minimize && bridge.minimize());
+  $("#win-close").addEventListener("click", () => bridge && bridge.close && bridge.close());
+  $("#titlebar").addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    if (bridge && bridge.startDrag) bridge.startDrag();
+  });
+
+  /* ---------------- demo drivers ---------------- */
+  function demoRun(digits, algo, threads) {
+    const stages = ["series", "merge", "sqrt", "division", "decimal", "verify"];
+    const total = 2600;
+    const t0 = performance.now();
+    logLine(0, "init engine=demo gmp=n/a threads=" + threads, "info");
+    logLine(1, "plan digits=" + digits + " algo=" + algo, "info");
+    const iv = setInterval(() => {
+      const el = performance.now() - t0;
+      const pct = Math.min(100, (el / total) * 100);
+      const stage = stages[Math.min(stages.length - 1, Math.floor((pct / 100) * stages.length))];
+      window.onEngineEvent({ t: "progress", ms: el, pct, peak_mb: (digits / 1e6) * 9.3 * (pct / 100), stage, done: Math.floor((pct / 100) * (digits / 14.18)), total: Math.floor(digits / 14.18) });
+      if (pct >= 100) {
+        clearInterval(iv);
+        const real = jsPi(Math.min(digits, 4000));
+        window.onEngineEvent({ t: "digits", off: 0, data: real });
+        window.onEngineEvent({ t: "done", algo, digits, ms: total, digits_per_sec: digits / (total / 1000), peak_mb: (digits / 1e6) * 9.3, checksum: "demo", verified: "skipped", prefix: "3." + real.slice(0, 48) });
+        setRunning(false);
+      }
+    }, 60);
+  }
+  function demoRace(digits) {
+    const cap = Math.min(digits, 20000);
+    setTimeout(() => window.onEngineEvent({ t: "race_lane", algo: "chudnovsky", ms: 249.9, checksum: "demo", ok: true }), 300);
+    setTimeout(() => window.onEngineEvent({ t: "race_lane", algo: "machin", ms: 300.0, checksum: "demo", ok: true }), 600);
+    setTimeout(() => window.onEngineEvent({ t: "race_done", agree: true, compared_digits: cap }), 700);
+  }
+
+  /* ---------------- init ---------------- */
+  try { state.lang = localStorage.getItem("pf-lang") || "en"; } catch (e) {}
+  applyI18n();
+  renderFormula();
+  renderRace();
+  drawTrace();
+  // ?noboot=1 skips the self-check; used by the capture harness and by
+  // operators who launch repeatedly. The check itself still runs in real mode.
+  if (location.search.indexOf("noboot") >= 0) {
+    $("#boot").remove();
+    $("#app").hidden = false;
+    document.body.dataset.state = "idle";
+    startSensorLoop();
+  } else {
+    boot();
+  }
+})();

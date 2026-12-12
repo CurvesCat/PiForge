@@ -20,16 +20,24 @@ MSYS2 / MinGW-w64 UCRT64 toolchain
   Role:    Build-time only. Not redistributed.
 
 ------------------------------------------------------------------------
-The following are planned dependencies of the desktop host and UI. They are
-fetched on demand by tooling rather than committed to this repository.
+The following are dependencies of the desktop host and UI. They are vendored
+into the repository under ui/vendor and assets/fonts, or restored to a
+D:-volume package cache at build time; none are redistributed as binaries
+beyond the vendored copies listed.
 
-  LibreHardwareMonitorLib   MPL-2.0     hardware sensor telemetry
-  WebView2 Runtime          proprietary, Microsoft, already present on
-                                        Windows 11; not redistributed
-  KaTeX                     MIT         formula rendering
-  uPlot                     MIT         telemetry charts
-  JetBrains Mono            OFL-1.1     monospace typeface
-  Inter                     OFL-1.1     interface typeface
+  LibreHardwareMonitorLib   MPL-2.0     hardware sensor telemetry (NuGet,
+                                        restored to the D: cache)
+  Microsoft.Web.WebView2    proprietary, Microsoft. The runtime ships with
+                                        Windows 11 and is not redistributed;
+                                        only the SDK assemblies are restored.
+  KaTeX                     MIT         formula rendering, vendored at
+                                        ui/vendor/katex
+  Archivo                   OFL-1.1     interface typeface, self-hosted at
+                                        assets/fonts
+  Spline Sans Mono          OFL-1.1     data and measurement typeface,
+                                        self-hosted at assets/fonts
+  uPlot                     MIT         reserved for future telemetry charts;
+                                        not yet linked
 
 ------------------------------------------------------------------------
 Algorithmic references (no code copied; these informed the implementation):

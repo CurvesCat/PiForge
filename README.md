@@ -17,9 +17,11 @@ memory and throughput in real time without polling.
 | NDJSON telemetry protocol | **Implemented** |
 | Correctness gate (`--selftest`) | **Implemented** |
 | Independent cross-verification (`--verify`) | **Implemented** |
-| Desktop host (.NET / WebView2) | Not started |
-| Aurora-glass UI, boot sequence, telemetry charts | Not started |
-| Hardware sensor integration (LibreHardwareMonitor) | Not started |
+| Desktop host (.NET 10 WinForms + WebView2, frameless) | **Implemented, compiles clean** |
+| Instrument UI: boot self-check, live digit stream, stage trace, core load, engine log, race, formula | **Implemented, rendered and reviewed** |
+| Hardware sensor integration (LibreHardwareMonitorLib) | **Implemented, degrades honestly without elevation** |
+| Bilingual zh/en with full-English toggle | **Implemented** |
+| End-to-end run inside the host window on hardware | Not yet exercised in this session; host and UI verified separately |
 
 This repository is being built in the open, component by component. Everything
 marked implemented above is real, compiled and tested; everything else is still

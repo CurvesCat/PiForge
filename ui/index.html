@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiForge</title>
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body data-state="boot">
+
+<div id="aurora" aria-hidden="true"></div>
+
+<!-- Boot self-check owns the full viewport alone; no dashboard chrome bleeds through -->
+<div id="boot" role="status" aria-live="polite">
+  <pre id="bootlog" class="mono"></pre>
+  <div class="boot-foot">
+    <span id="boot-hint" class="mono"></span>
+    <button id="boot-skip" class="ghost" type="button"></button>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <header class="titlebar" id="titlebar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17V3h7a4.5 4.5 0 0 1 0 9H7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg>
+      <h1>PiForge</h1>
+    </div>
+    <div class="engine-line mono" id="engine-line"></div>
+    <div class="win">
+      <button id="lang" class="ghost" type="button" title="Switch language"></button>
+      <button id="win-min" class="ghost" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 11h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></svg></button>
+      <button id="win-close" class="ghost" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></svg></button>
+    </div>
+  </header>
+
+  <main>
+    <section class="lead">
+      <div class="plate stream-plate">
+        <div class="stream mono" id="stream" aria-label="Computed digits of pi">3.</div>
+        <div class="measures">
+          <div class="measure"><span class="val mono" id="m-digits">0</span><span class="lab" data-i18n="digitsResolved"></span></div>
+          <div class="measure"><span class="val mono" id="m-rate">&mdash;</span><span class="lab" data-i18n="throughput"></span></div>
+          <div class="measure"><span class="val mono" id="m-elapsed">&mdash;</span><span class="lab" data-i18n="elapsed"></span></div>
+          <div class="measure"><span class="val mono" id="m-heap">&mdash;</span><span class="lab" data-i18n="peakHeap"></span></div>
+        </div>
+      </div>
+
+      <div class="plate controls">
+        <label class="field"><span class="lab" data-i18n="digitsLabel"></span>
+          <input id="in-digits" class="mono" type="number" min="1" max="1000000000" step="1" value="1000000">
+        </label>
+        <label class="field"><span class="lab" data-i18n="algorithmLabel"></span>
+          <select id="in-algo">
+            <option value="chudnovsky">Chudnovsky</option>
+            <option value="machin">Machin</option>
+            <option value="bbp">BBP</option>
+          </select>
+        </label>
+        <label class="field"><span class="lab" data-i18n="threadsLabel"></span>
+          <input id="in-threads" class="mono" type="number" min="1" max="64" value="32">
+        </label>
+        <div class="actions">
+          <button id="run" class="primary" type="button" data-i18n="run"></button>
+          <button id="race" class="ghost" type="button" data-i18n="raceBtn"></button>
+          <button id="export" class="ghost" type="button" data-i18n="export"></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="side">
+      <div class="plate">
+        <h2 data-i18n="stageTrace"></h2>
+        <canvas id="trace" height="150"></canvas>
+        <div class="legend mono" id="trace-legend"></div>
+      </div>
+      <div class="plate">
+        <h2 data-i18n="coreLoad"></h2>
+        <div id="cores" class="cores" role="img" aria-label="Logical core load"></div>
+        <div id="sensors" class="sensors mono"></div>
+      </div>
+    </section>
+
+    <section class="lower">
+      <div class="plate">
+        <h2 data-i18n="formula"></h2>
+        <div id="formula" class="formula"></div>
+        <p id="term-note" class="note"></p>
+      </div>
+      <div class="plate">
+        <h2 data-i18n="log"></h2>
+        <div id="log" class="log mono" role="log" aria-live="off"></div>
+      </div>
+      <div class="plate">
+        <h2 data-i18n="race"></h2>
+        <div id="race-list" class="racelist mono"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <div class="verdict mono" id="verdict"></div>
+    <div class="checksum mono" id="checksum"></div>
+    <button id="abort" class="abort" type="button" data-i18n="abort"></button>
+  </footer>
+</div>
+
+<script src="vendor/katex/katex.min.js"></script>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

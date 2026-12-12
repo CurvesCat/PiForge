@@ -1,3 +1,11 @@
+# Vendored third-party assets, fetched by tools/fetch-vendor.sh
+ui/vendor/
+assets/fonts/
+
+# Design working material that is not part of the shipped record
+.impeccable/mocks/
+.impeccable/review/
+
 # Build output
 build/
 *.exe
