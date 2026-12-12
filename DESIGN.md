@@ -62,10 +62,11 @@ Header (drag region) / scrollable main grid / status bar. Main grid is two
 equal columns; the lower band three equal columns, per the owner's
 "equal-width splits". Cards 14px radius with hairline border and soft shadow;
 insets and controls 10px; bars and scrollbar thumbs pill. The window silhouette
-itself is rounded by DWM and carries no painted frame border: the resizable
-styles DWM needs for rounding would otherwise draw a light hairline around the
-dark UI, so the border colour is set to none and the silhouette is pure
-surface.
+is rounded by DWM and carries neither a painted frame border nor the invisible
+resize margin: the sizing styles DWM needs for rounding are kept, the border
+colour is set to none, and WM_NCCALCSIZE folds the ~7px transparent margin back
+into the client area — window-region snips otherwise capture the desktop
+showing through that margin as a stray coloured band above the title bar.
 
 The lead is the artifact: the live digit stream at display size, masked at its
 lower edge, newest chunk in brand blue settling to body ink. Measurements sit

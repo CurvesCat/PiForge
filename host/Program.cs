@@ -80,15 +80,30 @@ public sealed class MainForm : Form
     {
         get
         {
-            // A borderless window is WS_POPUP, which DWM excludes from corner
-            // rounding and shadowing. Adding the sizing and min/max box styles
-            // (without any visible frame) makes DWM treat it as an overlapped
-            // window, so the silhouette rounds and the WebView2 child no longer
-            // paints square corners over it.
+            // DWM only rounds and shadows windows it treats as overlapped, so
+            // the sizing and min/max box styles are required for the rounded
+            // silhouette. The ~7px invisible resize margin they add is folded
+            // back into the client area in WndProc (WM_NCCALCSIZE), otherwise
+            // window-region captures pick up the desktop behind it and it
+            // reads as a stray coloured border.
             var cp = base.CreateParams;
             cp.Style |= 0x00040000 /* WS_SIZEBOX */ | 0x00020000 /* WS_MINIMIZEBOX */ | 0x00010000 /* WS_MAXIMIZEBOX */;
             return cp;
         }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCCALCSIZE = 0x0083;
+        if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+        {
+            // Keep the whole window as client area: the visible surface reaches
+            // the rounded silhouette edge, no transparent frame margin. DWM
+            // still rounds because the sizing style is present.
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        base.WndProc(ref m);
     }
 
     protected override void OnHandleCreated(EventArgs e)

@@ -12,7 +12,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TAG="${1:-dev}"
 STAGE="$ROOT/dist/piforge-windows-x64"
-HOST_BIN="$(ls -d "$ROOT"/host/bin/Release* 2>/dev/null | sort | tail -1)"
+# Version sort, not lexicographic: Release9 must not outrank Release17.
+HOST_BIN="$(ls -d "$ROOT"/host/bin/Release* 2>/dev/null | sort -V | tail -1)"
 
 if [ ! -f "$ROOT/build/pi_engine.exe" ]; then
   echo "error: build/pi_engine.exe missing; run engine/build.sh first" >&2
