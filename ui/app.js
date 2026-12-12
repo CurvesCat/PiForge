@@ -77,8 +77,17 @@
   function bootLine(text, cls) {
     const el = document.createElement("div");
     const stamp = ((performance.now() - bootStart) / 1000).toFixed(3).padStart(7, "0");
-    el.innerHTML = '<span class="t">[ ' + stamp + " ]</span> " +
-      '<span class="' + (cls || "") + '">' + text + "</span>";
+    // Built with DOM APIs, not innerHTML: boot text originates in the engine
+    // and must never be able to carry markup into the ceremony.
+    const ts = document.createElement("span");
+    ts.className = "t";
+    ts.textContent = "[ " + stamp + " ]";
+    const msg = document.createElement("span");
+    if (cls) msg.className = cls;
+    msg.textContent = text;
+    el.appendChild(ts);
+    el.appendChild(document.createTextNode(" "));
+    el.appendChild(msg);
     bootlog.appendChild(el);
     bootlog.scrollTop = bootlog.scrollHeight;
   }
@@ -182,7 +191,8 @@
   function renderSensors(s) {
     const el = $("#sensors");
     if (!s || !s.available) { el.innerHTML = '<span class="na">' + t("coresNA") + "</span>"; return; }
-    const row = (k, v) => "<span>" + k + "</span><span>" + (v == null ? t("sensorNA") : v) + "</span>";
+    const row = (k, v) => "<span>" + escapeHtml(k) + "</span><span>" +
+      (v == null ? escapeHtml(t("sensorNA")) : escapeHtml(v)) + "</span>";
     el.innerHTML =
       row("cpu", s.cpuTempC == null ? null : s.cpuTempC.toFixed(0) + " °C") +
       row(t("cpuLoad"), s.cpuTotal == null ? null : Math.round(s.cpuTotal) + "%") +
@@ -235,7 +245,14 @@
         renderVerdict();
         break;
       case "race_lane": state.race.push(e); renderRace(); break;
-      case "race_done": logLine(null, "race agree=" + e.agree + " over " + e.compared_digits + " digits", e.agree ? "ok" : "err"); break;
+      case "race_done":
+        logLine(null, "race agree=" + e.agree + " over " + e.compared_digits + " digits", e.agree ? "ok" : "err");
+        // A race replaces whatever was running; leaving the controls disabled
+        // here stranded the surface in "computing" with no way back.
+        setRunning(false);
+        document.body.dataset.state = "idle";
+        renderVerdict();
+        break;
       case "bbp": logLine(e.ms, "bbp hex @ " + nf(e.position) + " = " + e.hex, "ok"); break;
       case "hostinfo": hostInfo = e; state.hostThreads = e.threads; break;
       case "sensors":
@@ -271,12 +288,18 @@
         document.body.dataset.state = "done";
         state.verified = e.verified || "skipped";
         state.resolvedCount = e.digits;
-        $("#m-digits").textContent = nf(e.digits);
-        $("#m-digits").classList.remove("idle");
-        $("#m-rate").textContent = (e.digits_per_sec / 1e6).toFixed(2) + "M /s";
-        $("#m-elapsed").textContent = ms(e.ms);
-        $("#m-heap").textContent = e.peak_mb.toFixed(2) + " MB";
-        $("#checksum").textContent = "FNV-1a " + e.checksum;
+        // BBP runs complete without a digit count or heap figure; rendering
+        // those fields unguarded printed NaN into the readout.
+        if (typeof e.digits === "number") {
+          $("#m-digits").textContent = nf(e.digits);
+          $("#m-digits").classList.remove("idle");
+        }
+        if (typeof e.digits_per_sec === "number") {
+          $("#m-rate").textContent = (e.digits_per_sec / 1e6).toFixed(2) + "M /s";
+        }
+        if (typeof e.ms === "number") $("#m-elapsed").textContent = ms(e.ms);
+        if (typeof e.peak_mb === "number") $("#m-heap").textContent = e.peak_mb.toFixed(2) + " MB";
+        if (e.checksum) $("#checksum").textContent = "FNV-1a " + e.checksum;
         renderVerdict();
         break;
       case "cancelled":

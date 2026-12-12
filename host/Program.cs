@@ -104,7 +104,16 @@ public sealed class MainForm : Form
         var settings = _web.CoreWebView2.Settings;
         settings.AreDefaultContextMenusEnabled = false;
         settings.IsStatusBarEnabled = false;
-        settings.AreDevToolsEnabled = true;
+        // The host runs elevated. DevTools would hand anyone at the keyboard a
+        // console with bridge access, and an unrestricted address space would
+        // let the surface browse the network with those privileges. Both stay
+        // closed; the instrument only ever renders its own local bundle.
+        settings.AreDevToolsEnabled = false;
+        _web.CoreWebView2.NavigationStarting += (_, e) =>
+        {
+            if (!e.Uri.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+                e.Cancel = true;
+        };
 
         // Page -> host travels as postMessage; host -> page as pushed events.
         // No COM host objects, so no marshalling failure modes.
@@ -336,7 +345,10 @@ public sealed class EngineRunner
         var end = line.IndexOf('"', start);
         if (end <= start) return;
         var chunk = line.Substring(start, end - start);
-        _digits.Append(chunk);
+        // In endless mode the expansion is streamed to disk; keeping a second
+        // full copy in a StringBuilder would spend a gigabyte of RAM on a
+        // string nobody reads.
+        if (_digitSink is null) _digits.Append(chunk);
         _digitSink?.Write(chunk);
     }
 

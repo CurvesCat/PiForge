@@ -442,39 +442,61 @@ EngineResult run_chudnovsky(long digits, int threads) {
 
   progress_event("chudnovsky", "series", 60.0, n_terms, n_terms);
   log_event("info", "series complete, merging " +
-                        std::to_string(n_segments) + " segments");
+                        std::to_string(n_segments) +
+                        " segments as a balanced tree");
 
-  // Sequential left-to-right merge. Each step multiplies a full-width
-  // accumulator by a segment-width operand, which is cheaper than a balanced
-  // full-by-full tree for this shape.
-  Z P, Q, T;
-  bool first = true;
-  for (long long i = 0; i < n_segments; ++i) {
-    Segment &s = segs[static_cast<size_t>(i)];
+  // Balanced tree merge, one level per pass and every pass parallel. Each
+  // level halves the operand count while doubling operand width, so total
+  // work is O(M(N) log S) instead of the O(S * N) of a left-to-right fold,
+  // whose accumulator spends most of the merge at full width.
+  std::vector<Segment> cur;
+  cur.reserve(segs.size());
+  for (auto &s : segs) {
     if (mpz_sgn(s.Q.v) == 0 && mpz_sgn(s.P.v) == 0) continue;  // empty segment
-    if (first) {
-      mpz_set(P.v, s.P.v);
-      mpz_set(Q.v, s.Q.v);
-      mpz_set(T.v, s.T.v);
-      first = false;
-    } else {
-      mpz_mul(T.v, T.v, s.Q.v);
-      mpz_addmul(T.v, P.v, s.T.v);
-      mpz_mul(P.v, P.v, s.P.v);
-      mpz_mul(Q.v, Q.v, s.Q.v);
-    }
-    progress_event("chudnovsky", "merge",
-                   60.0 + 10.0 * static_cast<double>(i + 1) /
-                               static_cast<double>(n_segments),
-                   i + 1, n_segments);
+    cur.push_back(std::move(s));
   }
   segs.clear();
   segs.shrink_to_fit();
-
-  if (first) {
+  if (cur.empty()) {
     log_event("error", "merge produced no terms");
     return res;
   }
+
+  while (cur.size() > 1 && !g_cancelled.load(std::memory_order_relaxed)) {
+    const size_t pairs = cur.size() / 2;
+    std::vector<Segment> next(pairs + (cur.size() % 2));
+    std::atomic<size_t> next_pair{0};
+    const int workers = std::max(1, std::min<int>(threads, static_cast<int>(pairs)));
+    std::vector<std::thread> pool;
+    pool.reserve(static_cast<size_t>(workers));
+    for (int w = 0; w < workers; ++w) {
+      pool.emplace_back([&]() {
+        for (;;) {
+          const size_t i = next_pair.fetch_add(1);
+          if (i >= pairs) break;
+          Segment &a = cur[2 * i];
+          Segment &b = cur[2 * i + 1];
+          Segment out;
+          mpz_mul(out.T.v, a.T.v, b.Q.v);
+          mpz_addmul(out.T.v, a.P.v, b.T.v);
+          mpz_mul(out.P.v, a.P.v, b.P.v);
+          mpz_mul(out.Q.v, a.Q.v, b.Q.v);
+          next[i] = std::move(out);
+        }
+      });
+    }
+    for (auto &th : pool) th.join();
+    if (cur.size() % 2) next[pairs] = std::move(cur[cur.size() - 1]);
+    cur = std::move(next);
+    progress_event("chudnovsky", "merge",
+                   60.0 + 10.0 * (1.0 - 1.0 / static_cast<double>(cur.size())),
+                   static_cast<long long>(cur.size()), 1);
+  }
+  if (g_cancelled.load(std::memory_order_relaxed)) return res;
+
+  Z &P = cur[0].P;
+  Z &Q = cur[0].Q;
+  Z &T = cur[0].T;
 
   // pi = Q * 426880 * sqrt(10005) / T, scaled by 10^m.
   // C1 was produced by the concurrent worker and is already joined above.

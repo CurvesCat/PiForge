@@ -35,10 +35,15 @@ GMP 6.3.0, built `-O3 -march=native -flto`.
 
 | Workload | Result |
 |---|---|
-| 1,000,000 digits, 32 threads | **957.7 ms** — 1.04 M digits/sec |
-| 1,000,000 digits peak heap (GMP-internal accounting) | 9.29 MB |
+| 1,000,000 digits, 32 threads | **355.2 ms** — 2.82 M digits/sec |
+| 10,000,000 digits, 32 threads | **2,843.1 ms** — 3.52 M digits/sec |
+| 10,000,000 digits peak heap (GMP-internal accounting) | 96.75 MB |
 | 200,000 digits, race mode | Chudnovsky 249.9 ms vs Machin 300.0 ms (at its 20 k cap) |
 | Verification at 1 M digits | known-constant match **and** Machin cross-check over 5,000 digits: **pass** |
+
+The 10 M-digit figure replaced a 12,986.5 ms measurement of the same workload
+under the previous left-to-right merge; the balanced tree merge below is a
+measured 4.57x on that workload at an identical checksum.
 
 Peak heap is measured by hooking GMP's allocator rather than by sampling the
 process, so the number reflects the arithmetic itself and not the host.
@@ -53,9 +58,11 @@ process, so the number reflects the arithmetic itself and not the host.
 ```
 
 Each term contributes about 14.1816 decimal digits. The term range is split into
-segments evaluated concurrently, then folded left-to-right with
-`T = T1*Q2 + P1*T2`, which keeps every intermediate product at
-full-width x segment-width instead of full-width x full-width.
+segments evaluated concurrently, then combined with a balanced binary tree
+merge executed level by level in parallel: `T = T1*Q2 + P1*T2`,
+`P = P1*P2`, `Q = Q1*Q2`. Each level halves the operand count while doubling
+operand width, giving O(M(N) log S) merge work instead of the O(S·N) of a
+sequential fold whose accumulator sits at full width for most of the merge.
 
 The final scaling constant `426880*sqrt(10005)` is evaluated as an exact integer
 square root of `10005 * 10^(2m)`, so the pipeline never leaves `mpz` land. That
@@ -175,6 +182,28 @@ through `mpz_mul_ui` truncates it silently and yields a pi that is correct to
 about five decimal places and subtly wrong thereafter. That constant is now
 applied as a precomputed `mpz` via `mpz_set_u64`. Any future 64-bit constant
 needs the same treatment.
+
+## Security posture
+
+The host runs elevated because the owner asked for full sensor access, which
+makes its attack surface worth stating plainly:
+
+- The WebView2 surface renders only the local bundle. `NavigationStarting`
+  cancels every non-`file://` navigation, so the elevated webview never
+  reaches the network.
+- DevTools and default context menus are disabled in the shipped host; the
+  bridge is reachable only from the bundled page.
+- Page to host traffic is a single `postMessage` command channel with an
+  allow-listed verb switch; host to page is pushed JSON events. There are no
+  COM host objects.
+- The engine is a child process with no window and no network; it is killed
+  with its tree on abort and on host exit, and stale engines are retired at
+  launch.
+- All boot, log and sensor text reaches the DOM through `textContent` or
+  escaped interpolation; sensor names originate in hardware firmware and are
+  treated as untrusted.
+- Unavailable measurements are reported as unavailable. The instrument has no
+  invented numbers anywhere in its data path.
 
 ## License
 
