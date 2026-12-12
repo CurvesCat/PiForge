@@ -51,11 +51,17 @@
           <input id="in-digits" class="mono" type="number" min="1" max="1000000000" step="1" value="1000000">
         </label>
         <label class="field"><span class="lab" data-i18n="algorithmLabel"></span>
-          <select id="in-algo">
-            <option value="chudnovsky">Chudnovsky</option>
-            <option value="machin">Machin</option>
-            <option value="bbp">BBP</option>
-          </select>
+          <div class="select" id="algo-select">
+            <button type="button" class="select-btn" id="algo-btn" aria-haspopup="listbox" aria-expanded="false">
+              <span id="algo-value">Chudnovsky</span>
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <ul class="select-menu" id="algo-menu" role="listbox" hidden>
+              <li role="option" data-value="chudnovsky" aria-selected="true"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 4.5 9 10 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Chudnovsky</li>
+              <li role="option" data-value="machin" aria-selected="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 4.5 9 10 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Machin</li>
+              <li role="option" data-value="bbp" aria-selected="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 4.5 9 10 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>BBP</li>
+            </ul>
+          </div>
         </label>
         <label class="field"><span class="lab" data-i18n="threadsLabel"></span>
           <input id="in-threads" class="mono" type="number" min="1" max="64" value="32">

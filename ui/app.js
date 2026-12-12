@@ -26,6 +26,7 @@
     streamBuf: "",
     streamTotal: 0,
     hostThreads: 0,
+    algo: "chudnovsky",
   };
   // Page -> host travels as postMessage; host -> page arrives as pushed
   // events. No COM host objects are involved, which keeps the bridge free of
@@ -471,6 +472,40 @@
     else $("#formula").textContent = tex;
   }
 
+  /* ---------------- custom select ---------------- */
+  // The native popup cannot wear the app's skin, so the menu is drawn here.
+  const selRoot = $("#algo-select"), selBtn = $("#algo-btn"), selMenu = $("#algo-menu");
+  function selSet(value) {
+    state.algo = value;
+    const li = selMenu.querySelector('li[data-value="' + value + '"]');
+    selMenu.querySelectorAll("li").forEach((n) => n.setAttribute("aria-selected", n === li ? "true" : "false"));
+    $("#algo-value").textContent = li ? li.textContent.trim() : value;
+  }
+  function selOpen(open) {
+    selMenu.hidden = !open;
+    selRoot.classList.toggle("open", open);
+    selBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  selBtn.addEventListener("click", () => selOpen(selMenu.hidden));
+  selMenu.addEventListener("click", (e) => {
+    const li = e.target.closest("li[data-value]");
+    if (!li) return;
+    selSet(li.getAttribute("data-value"));
+    selOpen(false);
+    selBtn.focus();
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!selMenu.hidden && !e.target.closest("#algo-select")) selOpen(false);
+  });
+  selBtn.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); selOpen(true); }
+    if (e.key === "Escape") selOpen(false);
+  });
+  selMenu.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { selOpen(false); selBtn.focus(); }
+  });
+  selSet("chudnovsky");
+
   /* ---------------- controls ---------------- */
   function setRunning(on) {
     state.running = on;
@@ -480,7 +515,7 @@
   }
   $("#run").addEventListener("click", () => {
     const digits = Math.max(1, Math.min(1e9, parseInt($("#in-digits").value, 10) || 1000000));
-    const algo = $("#in-algo").value;
+    const algo = state.algo;
     const threads = Math.max(1, Math.min(64, parseInt($("#in-threads").value, 10) || 32));
     // Show what will actually be used; a field displaying 256 while the run
     // uses 64 is a lie in the readout.

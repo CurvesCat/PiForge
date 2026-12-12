@@ -86,15 +86,21 @@ body {
 :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 a { text-underline-offset: 3px; color: var(--brand); }
 
-::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: var(--surface-4);
-  border: 3px solid transparent;
+  background: rgba(255, 255, 255, 0.18);
+  border: 2px solid transparent;
   background-clip: padding-box;
   border-radius: 999px;
 }
-::-webkit-scrollbar-thumb:hover { background: var(--surface-5); background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.30); background-clip: padding-box; }
+
+/* Native number spinners are an OS widget that cannot wear the app's skin;
+   they are removed outright rather than half-styled. */
+input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 
 #aurora { display: none; }
 
@@ -293,6 +299,58 @@ input, select {
 }
 input:hover, select:hover { background: var(--surface-4); }
 select option { background: var(--surface-3); color: var(--ink); }
+
+/* Custom select: the native popup cannot be themed, so the menu is drawn as
+   an Apple-style vibrancy sheet — translucent, blurred, rounded, and it
+   enters with the smooth curve from the top edge it hangs from. */
+.select { position: relative; }
+.select-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 9px 10px;
+  width: 100%;
+  text-align: left;
+  transition: background-color var(--t-color), border-color var(--t-color);
+}
+.select-btn:hover { background: var(--surface-4); }
+.select-btn svg { width: 12px; height: 12px; color: var(--ink-3); flex: none; transition: transform 160ms var(--ease); }
+.select.open .select-btn svg { transform: rotate(180deg); }
+.select-menu {
+  position: absolute; z-index: 40;
+  top: calc(100% + 6px); left: 0; right: 0;
+  margin: 0; padding: 5px; list-style: none;
+  background: rgba(28, 30, 34, 0.86);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  backdrop-filter: blur(24px) saturate(1.5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  transform-origin: top center;
+  animation: menuIn 160ms var(--ease) both;
+}
+@keyframes menuIn {
+  from { opacity: 0; transform: scale(0.98) translateY(-4px); }
+  to   { opacity: 1; transform: none; }
+}
+.select-menu li {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background-color 100ms linear, color 100ms linear;
+}
+.select-menu li:hover { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+.select-menu li svg { width: 12px; height: 12px; color: var(--brand); visibility: hidden; flex: none; }
+.select-menu li[aria-selected="true"] { color: var(--ink); }
+.select-menu li[aria-selected="true"] svg { visibility: visible; }
 .actions { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; }
 .check {
   display: flex; align-items: center; gap: 8px;

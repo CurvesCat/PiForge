@@ -76,19 +76,52 @@ public sealed class MainForm : Form
         Load += async (_, _) => await InitAsync();
     }
 
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            // A borderless window is WS_POPUP, which DWM excludes from corner
+            // rounding and shadowing. Adding the sizing and min/max box styles
+            // (without any visible frame) makes DWM treat it as an overlapped
+            // window, so the silhouette rounds and the WebView2 child no longer
+            // paints square corners over it.
+            var cp = base.CreateParams;
+            cp.Style |= 0x00040000 /* WS_SIZEBOX */ | 0x00020000 /* WS_MINIMIZEBOX */ | 0x00010000 /* WS_MAXIMIZEBOX */;
+            return cp;
+        }
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        // Rounded corners on Windows 11; DWM_WINDOW_CORNER_PREFERENCE = ROUND (2).
-        try { NativeMethods.DwmSetWindowCornerPreference(Handle, 2); } catch { /* older OS */ }
+        ApplyDwmSilhouette();
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        // Some builds only honour the preference once the window is on screen,
-        // so re-assert it here; a square silhouette reads as unfinished.
-        try { NativeMethods.DwmSetWindowCornerPreference(Handle, 2); } catch { /* older OS */ }
+        // Some builds only honour the preferences once the window is on
+        // screen, so re-assert them here; a square silhouette or a stray
+        // frame hairline reads as unfinished.
+        ApplyDwmSilhouette();
+    }
+
+    private void ApplyDwmSilhouette()
+    {
+        // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE, 33 = DWMWA_WINDOW_CORNER_PREFERENCE
+        // (2 = ROUND), 34 = DWMWA_BORDER_COLOR (0xFFFFFFFE = NONE). The border
+        // DWM paints for a resizable window is a light hairline around a dark
+        // UI; the silhouette keeps its rounding without it.
+        try
+        {
+            int dark = 1;
+            NativeMethods.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
+            int round = 2;
+            NativeMethods.DwmSetWindowAttribute(Handle, 33, ref round, 4);
+            int noBorder = unchecked((int)0xFFFFFFFE);
+            NativeMethods.DwmSetWindowAttribute(Handle, 34, ref noBorder, 4);
+        }
+        catch { /* older OS builds lack these attributes */ }
     }
 
     private static string FindUiDir()
@@ -242,7 +275,7 @@ public sealed class MainForm : Form
     private static class NativeMethods
     {
         [DllImport("dwmapi.dll")]
-        public static extern int DwmSetWindowCornerPreference(IntPtr hwnd, int preference);
+        public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int data, int size);
 
         [DllImport("user32.dll")]
         public static extern bool ReleaseCapture();
