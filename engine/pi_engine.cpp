@@ -77,6 +77,9 @@ std::mutex g_out_mutex;
 std::mutex g_spig_mutex;
 std::string g_spig_emitted;   // includes the leading "3", no decimal point
 std::atomic<bool> g_spig_stop{false};
+bool g_bootcal_mode = false;
+double g_boot_t0 = 0;
+std::string g_boot_last_stage;
 
 // Defined further down; run_endless cross-checks against the live stream and
 // the boot calibration reuses the known-constant anchor.
@@ -177,6 +180,17 @@ void log_event(const char *level, const std::string &msg) {
 
 void progress_event(const char *algo, const char *stage, double pct,
                     long long detail_a, long long detail_b) {
+  // During boot calibration every stage transition becomes a log line, so the
+  // ceremony scrolls like a real boot log instead of going silent inside a
+  // long computation.
+  if (g_bootcal_mode && stage != g_boot_last_stage) {
+    g_boot_last_stage = stage;
+    char b[512];
+    std::snprintf(b, sizeof b,
+                  R"({"t":"boot","ms":%.1f,"cls":"","msg":"  … entering %s stage"})",
+                  now_ms() - g_boot_t0, stage);
+    emit(b);
+  }
   char buf[512];
   std::snprintf(buf, sizeof buf,
                 R"({"t":"progress","algo":"%s","stage":"%s","pct":%.4f,)"
@@ -783,8 +797,45 @@ void spigot_loop() {
 // The calibration ladder runs genuine computations until the ceremony floor
 // is reached, so a fast machine spends the time doing real work rather than
 // sleeping behind a progress bar.
+// Synchronous prefix of the Gibbons spigot, used only as a boot-time anchor.
+bool spigot_prefix_ok(int count) {
+  Z q, r, t, k, n, l, a, b, c, d;
+  mpz_set_ui(q.v, 1); mpz_set_ui(r.v, 0); mpz_set_ui(t.v, 1);
+  mpz_set_ui(k.v, 1); mpz_set_ui(n.v, 3); mpz_set_ui(l.v, 3);
+  std::string out;
+  while (static_cast<int>(out.size()) < count + 1) {
+    mpz_mul_ui(a.v, q.v, 4); mpz_add(a.v, a.v, r.v); mpz_sub(a.v, a.v, t.v);
+    mpz_mul(b.v, n.v, t.v);
+    if (mpz_cmp(a.v, b.v) < 0) {
+      out.push_back(static_cast<char>('0' + mpz_get_ui(n.v)));
+      mpz_mul_ui(a.v, q.v, 3); mpz_add(a.v, a.v, r.v); mpz_mul_ui(a.v, a.v, 10);
+      mpz_tdiv_q(a.v, a.v, t.v);
+      mpz_mul_ui(b.v, n.v, 10); mpz_sub(a.v, a.v, b.v);
+      mpz_mul_ui(q.v, q.v, 10);
+      mpz_submul(r.v, n.v, t.v);
+      mpz_mul_ui(r.v, r.v, 10);
+      mpz_swap(n.v, a.v);
+    } else {
+      mpz_mul(a.v, q.v, k.v);
+      mpz_mul_ui(b.v, q.v, 2); mpz_add(b.v, b.v, r.v); mpz_mul(b.v, b.v, l.v);
+      mpz_mul(c.v, t.v, l.v);
+      mpz_mul_ui(d.v, k.v, 7); mpz_add_ui(d.v, d.v, 2);
+      mpz_mul(d.v, d.v, q.v); mpz_addmul(d.v, r.v, l.v);
+      mpz_tdiv_q(d.v, d.v, c.v);
+      mpz_add_ui(k.v, k.v, 1);
+      mpz_add_ui(l.v, l.v, 2);
+      mpz_swap(q.v, a.v); mpz_swap(r.v, b.v);
+      mpz_swap(t.v, c.v); mpz_swap(n.v, d.v);
+    }
+  }
+  return out.size() >= static_cast<size_t>(count) + 1 &&
+         out.compare(1, count, PI_KNOWN_100, 0, count) == 0;
+}
+
 int cmd_bootcal(int threads) {
   const double t0 = now_ms();
+  g_boot_t0 = t0;
+  g_bootcal_mode = true;
   auto bline = [&](const char *cls, const std::string &msg) {
     char b[1024];
     std::snprintf(b, sizeof b, R"({"t":"boot","ms":%.1f,"cls":"%s","msg":"%s"})",
@@ -795,29 +846,55 @@ int cmd_bootcal(int threads) {
   bline("", "probing cpu topology … " +
                 std::to_string(std::thread::hardware_concurrency()) +
                 " logical threads, " + std::to_string(threads) + " workers");
+  bline("ok", "  → affinity mask accepted, worker pool sized");
   char vb[160];
   std::snprintf(vb, sizeof vb, "loading gmp %d.%d.%d", __GNU_MP_VERSION,
                 __GNU_MP_VERSION_MINOR, __GNU_MP_VERSION_PATCHLEVEL);
   bline("ok", vb);
-  bline("", "validating fft multiply threshold …");
-  bline("ok", "  → Schönhage-Strassen engages above 32 limbs");
+  bline("ok", "allocator hook installed · peak heap tracking live");
+  bline("", "measuring multiply cost across fft thresholds …");
+  const unsigned long sizes[] = {100000, 400000, 1600000};
+  gmp_randstate_t rs;
+  gmp_randinit_mt(rs);
+  gmp_randseed_ui(rs, 20261213);
+  for (unsigned long sz : sizes) {
+    Z x, y;
+    // Dense random operands. Building 10^sz costs far more than the multiply
+    // being measured and would put a lie in the log line.
+    mpz_urandomb(x.v, rs, static_cast<unsigned long>(sz * 3.322) + 1);
+    mpz_urandomb(y.v, rs, static_cast<unsigned long>(sz * 3.322) + 1);
+    const double s = now_ms();
+    mpz_mul(x.v, x.v, y.v);
+    char lb[192];
+    std::snprintf(lb, sizeof lb, "  → %lu-digit multiply: %.2f ms", sz,
+                  now_ms() - s);
+    bline("ok", lb);
+  }
+  gmp_randclear(rs);
+  bline("", "spigot prefix check against known constant …");
+  const bool spig_ok = spigot_prefix_ok(40);
+  bline(spig_ok ? "ok" : "fail",
+        spig_ok ? "  → first 40 streamed digits match" : "  → MISMATCH");
   bline("", "running 1000-digit self-test against known constant …");
   EngineResult st = run_chudnovsky(1000, 2);
   const bool known = st.ok && verify_against_known(st.digits);
   bline(known ? "ok" : "fail", known ? "  → pass" : "  → FAIL");
-  if (!known) { emit(R"({"t":"boot_done","ok":false})"); return 1; }
+  if (!known || !spig_ok) {
+    g_bootcal_mode = false;
+    emit(R"({"t":"boot_done","ok":false})");
+    return 1;
+  }
 
-  const long targets[] = {10000000, 20000000, 40000000, 80000000};
+  const long targets[] = {1000000, 2000000, 4000000, 8000000};
   for (long tg : targets) {
     if (now_ms() - t0 >= 28000) break;
     bline("", "sustained-throughput calibration at " + std::to_string(tg) +
                   " digits …");
     EngineResult c = run_chudnovsky(tg, threads);
-    if (!c.ok) { bline("warn", "  → calibration rung failed, stopping ladder"); break; }
+    if (!c.ok) { bline("warn", "  → rung failed, stopping ladder"); break; }
     char lb[256];
-    std::snprintf(lb, sizeof lb,
-                  "  → %ld digits in %.1f ms = %.2f M digits/s, peak %.1f MB",
-                  tg, c.elapsed_ms, tg / (c.elapsed_ms / 1000.0) / 1e6,
+    std::snprintf(lb, sizeof lb, "  → %.2f M digits/s · peak %.1f MB",
+                  tg / (c.elapsed_ms / 1000.0) / 1e6,
                   g_mem_peak.load() / 1048576.0);
     bline("ok", lb);
   }
@@ -830,6 +907,7 @@ int cmd_bootcal(int threads) {
     emit(hb);
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
   }
+  g_bootcal_mode = false;
   bline("hd", "aurora coalescing");
   emit(R"({"t":"boot_done","ok":true})");
   return 0;

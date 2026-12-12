@@ -62,7 +62,6 @@
     $("#lang").textContent = state.lang === "zh" ? "EN" : "中文";
     $("#lang").title = t("langTitle");
     $("#boot-hint").textContent = t("bootHint");
-    $("#boot-skip").textContent = t("bootSkip");
     renderVerdict();
     renderRace();
     renderTermNote();
@@ -148,17 +147,10 @@
     startSensorLoop();
   }
 
-  $("#boot-skip").addEventListener("click", () => {
-    $("#boot").classList.add("exit");
-    $("#app").hidden = false;
-    $("#app").classList.add("reveal");
-    document.body.dataset.state = "idle";
-    setTimeout(() => { const b = $("#boot"); if (b) b.remove(); }, 760);
-    startSensorLoop();
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && $("#boot")) $("#boot-skip").click();
-  });
+  // The self-check is deliberately unskippable: it is the instrument's
+  // credibility statement, and the owner asked for it to always run in full.
+  // There is intentionally no skip control, no Escape handler and no
+  // click-to-dismiss on this surface.
 
   /* ---------------- sensors ---------------- */
   async function sensorsOnce() {
