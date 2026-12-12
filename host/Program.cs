@@ -122,6 +122,7 @@ public sealed class MainForm : Form
             Push(System.Text.Json.JsonSerializer.Serialize(_sensors.Cached));
         sensorTimer.Start();
 
+        _engine.BootCal(Environment.ProcessorCount);
         var url = new Uri(Path.Combine(FindUiDir(), "index.html")).AbsoluteUri;
         if (_autoRun is long digits) url += "?autorun=" + digits.ToString();
         _web.CoreWebView2.Navigate(url);
@@ -290,6 +291,14 @@ public sealed class EngineRunner
         Start(new[] { "--race", digits.ToString(), "--threads", Environment.ProcessorCount.ToString() });
     }
 
+    /// <summary>Runs the engine's real self-check and throughput calibration,
+    /// whose output drives the boot ceremony.</summary>
+    public void BootCal(int threads)
+    {
+        Kill();
+        Start(new[] { "--bootcal", "--threads", threads.ToString() });
+    }
+
     private void Start(string[] args)
     {
         var info = new ProcessStartInfo(EnginePath)
@@ -376,6 +385,7 @@ public sealed class SensorSample
     public bool available { get; init; }
     public List<double> cores { get; init; } = new();
     public double? cpuTempC { get; init; }
+    public double? cpuTotal { get; init; }
     public string? gpu { get; init; }
     public double? gpuLoad { get; init; }
     public double? gpuTempC { get; init; }
@@ -493,6 +503,7 @@ public sealed class SensorPoller : IDisposable
         {
             available = Available,
             cores = cores,
+            cpuTotal = cores.Count > 0 ? cores.Average() : null,
             cpuTempC = cpuTemp,
             gpu = GpuName,
             gpuLoad = gpuLoad,

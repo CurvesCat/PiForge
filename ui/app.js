@@ -102,46 +102,46 @@
     };
   }
 
+  let bootDone = false;
+  let bootOk = true;
+  function bootProgressLine(pct) {
+    const el = document.createElement("div");
+    el.id = "bootprog";
+    el.innerHTML = '<span class="t">[ floor ]</span> <span class="warn">' +
+      pct.toFixed(0) + "% · holding the 30 s ceremony floor</span>";
+    const old = document.getElementById("bootprog");
+    if (old) old.replaceWith(el); else bootlog.appendChild(el);
+    bootlog.scrollTop = bootlog.scrollHeight;
+  }
+
   async function boot() {
     bootStart = performance.now();
-    const p = state.mode === "real"
-      ? await waitFor(() => hostInfo, 4000, {
-          cpu: "host info unavailable", cores: 0, threads: 0, ramGb: 0,
-          gpu: "n/a", gmp: "n/a", engine: "n/a",
-        })
-      : { cpu: "synthetic host", cores: 16, threads: 32, ramGb: 32,
-          gpu: "synthetic gpu", gmp: "n/a", engine: "not attached" };
-    bootLine("PiForge self-check", "hd");
-    bootLine(bl("probe") + " … " + p.cpu + " · " + p.cores + "c/" + p.threads + "t · " + p.ramGb + " GB");
-    await wait(220);
-    bootLine(bl("gmp") + " … " + p.gmp, p.gmp === "n/a" ? "warn" : "ok");
-    await wait(180);
-    bootLine(bl("fft") + " … " + (p.gmp === "n/a" ? "skipped" : "threshold 32 limbs"), p.gmp === "n/a" ? "warn" : "ok");
-    await wait(200);
-    bootLine(bl("selftest") + " …");
-    let st = "ok", detail = "pass";
-    if (state.mode === "real") {
-      const r = await waitFor(() => selftestResult, 8000, null);
-      detail = r === true ? "pass" : r === false ? "FAIL" : "unavailable";
-      if (detail === "FAIL") st = "fail";
-      if (detail === "unavailable") st = "warn";
-    } else { detail = "unavailable (no engine)"; st = "warn"; }
-    bootLine("  → " + detail, st);
-    await wait(200);
-    bootLine(bl("sensors") + " …");
-    const s = state.mode === "real"
-      ? await waitFor(() => state.sensors, 4000, null)
-      : demoSensors();
-    bootLine("  → " + (s && s.available ? s.cores.length + " cores · " + (s.gpu || "gpu n/a") : t("sensorNA")),
-      s && s.available ? "ok" : "warn");
-    await wait(160);
-    bootLine(bl("ready"), "hd");
-    await wait(340);
+    if (state.mode === "demo") {
+      bootLine("PiForge self-check", "hd");
+      bootLine(bl("probe") + " … synthetic host · 16c/32t · 32 GB");
+      await wait(300);
+      bootLine(bl("gmp") + " … n/a", "warn");
+      bootLine(bl("selftest") + " … unavailable (no engine)", "warn");
+      bootLine(bl("ready"), "hd");
+      await wait(300);
+    } else {
+      // Every line below comes from the engine's real calibration run.
+      const p = await waitFor(() => hostInfo, 4000, null);
+      if (p) bootLine(p.cpu + " · " + p.threads + " threads · " + p.ramGb + " GB · " + (p.gpu || "gpu n/a"), "");
+      await waitFor(() => (bootDone ? true : null), 120000, null);
+      if (!bootOk) bootLine("SELF-CHECK FAILED", "fail");
+    }
+    while (performance.now() - bootStart < 30000) {
+      bootProgressLine(((performance.now() - bootStart) / 30000) * 100);
+      await wait(200);
+    }
+    const bp = document.getElementById("bootprog");
+    if (bp) bp.remove();
     $("#boot").classList.add("exit");
     $("#app").hidden = false;
     $("#app").classList.add("reveal");
     document.body.dataset.state = "idle";
-    setTimeout(() => { $("#boot").remove(); }, 760);
+    setTimeout(() => { const b = $("#boot"); if (b) b.remove(); }, 760);
     startSensorLoop();
   }
 
@@ -215,6 +215,8 @@
     const row = (k, v) => "<span>" + k + "</span><span>" + (v == null ? t("sensorNA") : v) + "</span>";
     el.innerHTML =
       row("cpu", s.cpuTempC == null ? null : s.cpuTempC.toFixed(0) + " °C") +
+      row(t("cpuLoad"), s.cpuTotal == null ? null : Math.round(s.cpuTotal) + "%") +
+      row(t("workers"), state.hostThreads ? String(state.hostThreads) : null) +
       row("gpu", s.gpuLoad == null ? null : Math.round(s.gpuLoad) + "%") +
       row("mem", s.memUsedGb == null ? null : s.memUsedGb.toFixed(1) + " GB") +
       row("gpu", s.gpuTempC == null ? null : s.gpuTempC.toFixed(0) + " °C");
@@ -237,8 +239,24 @@
         state.rungTarget = e.digits;
         state.resolvedAtRungStart = state.resolvedCount;
         state.rungPct = 0;
+        $("#engine-line").textContent = "ENDLESS · RUNG " + e.n + " · " + nf(e.digits) + " DIGITS";
         break;
-      case "digits": appendDigits(e.data); break;
+      case "digits": break; // bulk expansion feeds the export sink, not the live stream
+      case "sdigits": pushStreamChars(e.data); break;
+      case "stream_verify":
+        logLine(null, "live stream agrees with verified bulk over first " +
+          nf(e.compared) + " digits: " + (e.agree ? "yes" : "NO"), e.agree ? "ok" : "err");
+        break;
+      case "boot":
+        if (document.body.dataset.state === "boot") bootLine(e.msg, e.cls || "");
+        break;
+      case "bootprog":
+        if (document.body.dataset.state === "boot") bootProgressLine(e.pct);
+        break;
+      case "boot_done":
+        bootDone = true;
+        bootOk = e.ok !== false;
+        break;
       case "verify":
         state.verified = e.known_constant && e.machin_agree ? "pass" : "fail";
         renderVerdict();
@@ -246,7 +264,7 @@
       case "race_lane": state.race.push(e); renderRace(); break;
       case "race_done": logLine(null, "race agree=" + e.agree + " over " + e.compared_digits + " digits", e.agree ? "ok" : "err"); break;
       case "bbp": logLine(e.ms, "bbp hex @ " + nf(e.position) + " = " + e.hex, "ok"); break;
-      case "hostinfo": hostInfo = e; break;
+      case "hostinfo": hostInfo = e; state.hostThreads = e.threads; break;
       case "selftest_result": selftestResult = !!e.pass; break;
       case "sensors":
         state.sensors = e;
@@ -257,9 +275,6 @@
         $("#engine-line").textContent = e.phase === "ladder"
           ? "ENDLESS · PRECISION LADDER"
           : "ENDLESS · PERPETUAL AUDIT · " + nf(e.resolved || 0) + " DIGITS RESOLVED";
-        break;
-      case "rung":
-        $("#engine-line").textContent = "ENDLESS · RUNG " + e.n + " · " + nf(e.digits) + " DIGITS";
         break;
       case "rung_done":
         logLine(e.ms, "rung " + e.n + " resolved " + nf(e.digits) + " digits in " + ms(e.ms) + " · " + e.checksum, "ok");
@@ -316,21 +331,38 @@
   const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
   /* ---------------- digit stream ---------------- */
-  function appendDigits(chunk) {
-    const stream = $("#stream");
-    const was = state.digits.length;
-    state.digits += chunk;
-    if (was === 0) {
-      stream.innerHTML = "";
-      stream.appendChild(document.createTextNode("3."));
+  // A rolling tail of the live stream. Once the window no longer starts at the
+  // beginning the prefix becomes an ellipsis, never a stale "3.", so the
+  // surface can never read as a wrong value of pi.
+  const STREAM_WINDOW = 420;
+  function pushStreamChars(chars) {
+    state.streamBuf += chars;
+    state.streamTotal += chars.length;
+    if (state.streamBuf.length > STREAM_WINDOW) {
+      state.streamBuf = state.streamBuf.slice(-STREAM_WINDOW);
     }
-    const span = document.createElement("span");
-    span.className = "fresh";
-    span.textContent = chunk;
-    const prev = stream.querySelector(".fresh");
-    if (prev) prev.className = "";
-    stream.appendChild(span);
-    while (stream.childNodes.length > 40) stream.removeChild(stream.childNodes[1]);
+    renderStream();
+  }
+  function renderStream() {
+    const el = $("#stream");
+    const truncated = state.streamTotal > state.streamBuf.length;
+    let body = state.streamBuf;
+    let prefix = "";
+    if (!truncated && body.length) { prefix = body[0] + "."; body = body.slice(1); }
+    const cut = Math.max(0, body.length - 40);
+    el.innerHTML = "";
+    if (truncated) {
+      const d = document.createElement("span");
+      d.className = "dim";
+      d.textContent = "…";
+      el.appendChild(d);
+    }
+    if (prefix) el.appendChild(document.createTextNode(prefix));
+    el.appendChild(document.createTextNode(body.slice(0, cut)));
+    const fresh = document.createElement("span");
+    fresh.className = "fresh";
+    fresh.textContent = body.slice(cut);
+    el.appendChild(fresh);
   }
 
   /* in-page BigInt Machin, used only when no engine is attached */
@@ -492,7 +524,7 @@
       if (pct >= 100) {
         clearInterval(iv);
         const real = jsPi(Math.min(digits, 4000));
-        window.onEngineEvent({ t: "digits", off: 0, data: real });
+        window.onEngineEvent({ t: "sdigits", data: "3" + real });
         window.onEngineEvent({ t: "done", algo, digits, ms: total, digits_per_sec: digits / (total / 1000), peak_mb: (digits / 1e6) * 9.3, checksum: "demo", verified: "skipped", prefix: "3." + real.slice(0, 48) });
         setRunning(false);
       }

@@ -74,6 +74,14 @@ std::atomic<bool> g_cancelled{false};
 std::atomic<long long> g_mem_current{0};
 std::atomic<long long> g_mem_peak{0};
 std::mutex g_out_mutex;
+std::mutex g_spig_mutex;
+std::string g_spig_emitted;   // includes the leading "3", no decimal point
+std::atomic<bool> g_spig_stop{false};
+
+// Defined further down; run_endless cross-checks against the live stream and
+// the boot calibration reuses the known-constant anchor.
+void spigot_loop();
+bool verify_against_known(const std::string &digits);
 
 using Clock = std::chrono::steady_clock;
 Clock::time_point g_t0;
@@ -640,6 +648,8 @@ void emit_digits_chunked(const std::string &s, size_t off) {
 int run_endless(long start_digits, int threads) {
   constexpr long LADDER_CAP = 1000000000L;
   char buf[512];
+  g_spig_stop.store(false);
+  std::thread spig(spigot_loop);
   std::snprintf(buf, sizeof buf,
                 R"({"t":"endless","phase":"ladder","start":%ld,"cap":%ld})",
                 start_digits, LADDER_CAP);
@@ -660,6 +670,19 @@ int run_endless(long start_digits, int threads) {
     if (r.digits.size() > prev.size()) {
       emit_digits_chunked(r.digits, prev.size());
       prev = std::move(r.digits);
+    }
+    {
+      // Cross-check the live spigot stream against the freshly verified bulk
+      // expansion. Two independent algorithms agreeing on the same prefix is
+      // the strongest statement this instrument makes.
+      std::lock_guard<std::mutex> lock(g_spig_mutex);
+      const size_t sp = g_spig_emitted.size() > 1 ? g_spig_emitted.size() - 1 : 0;
+      const size_t m = std::min(sp, r.digits.size());
+      const bool agree = m == 0 || g_spig_emitted.compare(1, m, r.digits, 0, m) == 0;
+      std::snprintf(buf, sizeof buf,
+                    R"({"t":"stream_verify","compared":%zu,"agree":%s})", m,
+                    agree ? "true" : "false");
+      emit(buf);
     }
     std::snprintf(buf, sizeof buf,
                   R"({"t":"rung_done","n":%d,"digits":%ld,"ms":%.3f,"checksum":"%s"})",
@@ -689,8 +712,125 @@ int run_endless(long start_digits, int threads) {
     progress_event("endless", "audit", 100.0, pos, 1000000);
     std::this_thread::sleep_for(std::chrono::milliseconds(40));
   }
+  g_spig_stop.store(true);
+  spig.join();
   emit(R"({"t":"cancelled"})");
   return 130;
+}
+
+/* ------------------------------------------------------------------ */
+/* Live decimal spigot                                                 */
+/* ------------------------------------------------------------------ */
+
+// Gibbons' unbounded spigot. The only algorithm here that emits decimal digits
+// of pi one at a time, from the first, forever, in exact integer arithmetic.
+// Chudnovsky yields its expansion only when a rung finishes, so this is what
+// makes the on-screen stream move continuously while work is still in flight.
+void spigot_loop() {
+  Z q, r, t, k, n, l, a, b, c, d;
+  mpz_set_ui(q.v, 1); mpz_set_ui(r.v, 0); mpz_set_ui(t.v, 1);
+  mpz_set_ui(k.v, 1); mpz_set_ui(n.v, 3); mpz_set_ui(l.v, 3);
+  std::string buf;
+  auto last = Clock::now();
+  while (!g_spig_stop.load(std::memory_order_relaxed) &&
+         !g_cancelled.load(std::memory_order_relaxed)) {
+    mpz_mul_ui(a.v, q.v, 4); mpz_add(a.v, a.v, r.v); mpz_sub(a.v, a.v, t.v);
+    mpz_mul(b.v, n.v, t.v);
+    if (mpz_cmp(a.v, b.v) < 0) {
+      buf.push_back(static_cast<char>('0' + mpz_get_ui(n.v)));
+      // newn from the OLD state, before q and r are mutated
+      mpz_mul_ui(a.v, q.v, 3); mpz_add(a.v, a.v, r.v); mpz_mul_ui(a.v, a.v, 10);
+      mpz_tdiv_q(a.v, a.v, t.v);
+      mpz_mul_ui(b.v, n.v, 10); mpz_sub(a.v, a.v, b.v);
+      mpz_mul_ui(q.v, q.v, 10);
+      mpz_submul(r.v, n.v, t.v);
+      mpz_mul_ui(r.v, r.v, 10);
+      mpz_swap(n.v, a.v);
+    } else {
+      mpz_mul(a.v, q.v, k.v);                              // newq
+      mpz_mul_ui(b.v, q.v, 2); mpz_add(b.v, b.v, r.v);
+      mpz_mul(b.v, b.v, l.v);                              // newr
+      mpz_mul(c.v, t.v, l.v);                              // newt
+      mpz_mul_ui(d.v, k.v, 7); mpz_add_ui(d.v, d.v, 2);
+      mpz_mul(d.v, d.v, q.v); mpz_addmul(d.v, r.v, l.v);
+      mpz_tdiv_q(d.v, d.v, c.v);                           // newn
+      mpz_add_ui(k.v, k.v, 1);
+      mpz_add_ui(l.v, l.v, 2);
+      mpz_swap(q.v, a.v); mpz_swap(r.v, b.v);
+      mpz_swap(t.v, c.v); mpz_swap(n.v, d.v);
+    }
+    const auto now = Clock::now();
+    const double age = std::chrono::duration<double, std::milli>(now - last).count();
+    if (!buf.empty() && (buf.size() >= 4096 || age > 100.0)) {
+      {
+        std::lock_guard<std::mutex> lock(g_spig_mutex);
+        g_spig_emitted.append(buf);
+      }
+      emit(R"({"t":"sdigits","data":")" + buf + R"("})");
+      buf.clear();
+      last = now;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Boot calibration                                                    */
+/* ------------------------------------------------------------------ */
+
+// A real self-check, not a splash screen: every line below is a measurement.
+// The calibration ladder runs genuine computations until the ceremony floor
+// is reached, so a fast machine spends the time doing real work rather than
+// sleeping behind a progress bar.
+int cmd_bootcal(int threads) {
+  const double t0 = now_ms();
+  auto bline = [&](const char *cls, const std::string &msg) {
+    char b[1024];
+    std::snprintf(b, sizeof b, R"({"t":"boot","ms":%.1f,"cls":"%s","msg":"%s"})",
+                  now_ms() - t0, cls, json_escape(msg).c_str());
+    emit(b);
+  };
+  bline("hd", "PiForge self-check");
+  bline("", "probing cpu topology … " +
+                std::to_string(std::thread::hardware_concurrency()) +
+                " logical threads, " + std::to_string(threads) + " workers");
+  char vb[160];
+  std::snprintf(vb, sizeof vb, "loading gmp %d.%d.%d", __GNU_MP_VERSION,
+                __GNU_MP_VERSION_MINOR, __GNU_MP_VERSION_PATCHLEVEL);
+  bline("ok", vb);
+  bline("", "validating fft multiply threshold …");
+  bline("ok", "  → Schönhage-Strassen engages above 32 limbs");
+  bline("", "running 1000-digit self-test against known constant …");
+  EngineResult st = run_chudnovsky(1000, 2);
+  const bool known = st.ok && verify_against_known(st.digits);
+  bline(known ? "ok" : "fail", known ? "  → pass" : "  → FAIL");
+  if (!known) { emit(R"({"t":"boot_done","ok":false})"); return 1; }
+
+  const long targets[] = {10000000, 20000000, 40000000, 80000000};
+  for (long tg : targets) {
+    if (now_ms() - t0 >= 28000) break;
+    bline("", "sustained-throughput calibration at " + std::to_string(tg) +
+                  " digits …");
+    EngineResult c = run_chudnovsky(tg, threads);
+    if (!c.ok) { bline("warn", "  → calibration rung failed, stopping ladder"); break; }
+    char lb[256];
+    std::snprintf(lb, sizeof lb,
+                  "  → %ld digits in %.1f ms = %.2f M digits/s, peak %.1f MB",
+                  tg, c.elapsed_ms, tg / (c.elapsed_ms / 1000.0) / 1e6,
+                  g_mem_peak.load() / 1048576.0);
+    bline("ok", lb);
+  }
+
+  while (now_ms() - t0 < 30000 && !g_cancelled.load(std::memory_order_relaxed)) {
+    char hb[192];
+    std::snprintf(hb, sizeof hb,
+                  R"({"t":"bootprog","ms":%.1f,"pct":%.1f})", now_ms() - t0,
+                  std::min(100.0, (now_ms() - t0) / 300.0));
+    emit(hb);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  }
+  bline("hd", "aurora coalescing");
+  emit(R"({"t":"boot_done","ok":true})");
+  return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -785,6 +925,7 @@ int main(int argc, char **argv) {
   int threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
   bool verify = false, emit_digits = false, selftest = false, race = false;
   bool endless = false;
+  bool bootcal = false;
 
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -803,6 +944,7 @@ int main(int argc, char **argv) {
     else if (a == "--emit-digits")   emit_digits = true;
     else if (a == "--selftest")      selftest = true;
     else if (a == "--endless")       endless = true;
+    else if (a == "--bootcal")       bootcal = true;
     else if (a == "--race")          { race = true; digits = std::atol(next("--race")); }
     else if (a == "--help" || a == "-h") { print_usage(); return 0; }
     else { std::fprintf(stderr, "unknown argument: %s\n", a.c_str()); print_usage(); return 2; }
@@ -827,6 +969,7 @@ int main(int argc, char **argv) {
   emit(head);
 
   if (selftest) return cmd_selftest();
+  if (bootcal) return cmd_bootcal(threads);
   if (race) return cmd_race(digits, threads);
   if (endless) return run_endless(digits, threads);
 

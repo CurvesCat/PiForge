@@ -214,6 +214,11 @@ main {
   mask-image: linear-gradient(180deg, #000 78%, transparent 100%);
 }
 .stream .fresh { color: var(--accent); }
+.stream .dim { color: var(--ink-3); }
+.core-scale {
+  display: flex; justify-content: space-between;
+  margin-top: 7px; font-size: var(--fs-xs); color: var(--ink-3);
+}
 
 .measures { margin-top: 16px; }
 .measure {
