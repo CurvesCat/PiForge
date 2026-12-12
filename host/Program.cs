@@ -490,10 +490,11 @@ public sealed class EngineRunner
             using var p = Process.Start(info);
             if (p is null) return false;
             var good = false;
-            while (!p.StandardOutput.EndOfStream)
+            // ReadLineAsync to null instead of EndOfStream: the property blocks
+            // synchronously and CA2024 rightly flags it inside async code.
+            while (await p.StandardOutput.ReadLineAsync() is { } line)
             {
-                var line = await p.StandardOutput.ReadLineAsync();
-                if (line is not null && ok(line)) good = true;
+                if (ok(line)) good = true;
             }
             await p.WaitForExitAsync();
             return good && p.ExitCode == 0;
@@ -540,7 +541,7 @@ public sealed class SensorPoller : IDisposable
     private readonly Computer _computer = new();
     private readonly System.Threading.Timer _timer;
     private volatile SensorSample _cache = new() { available = false };
-    private System.Diagnostics.PerformanceCounter[]? _coreCounters;
+    private System.Diagnostics.PerformanceCounter?[]? _coreCounters;
 
     private System.Diagnostics.PerformanceCounter?[] CoreCounters()
     {
