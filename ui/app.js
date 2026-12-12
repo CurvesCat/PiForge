@@ -517,8 +517,26 @@
     try { localStorage.setItem("pf-lang", state.lang); } catch (e) {}
     applyI18n();
   });
-  $("#win-min").addEventListener("click", () => bridge && bridge.send({ cmd: "minimize" }));
-  $("#win-close").addEventListener("click", () => bridge && bridge.send({ cmd: "close" }));
+  // HIG: let people see the exit, and let dismiss travel the same path as
+  // reveal in reverse. Animate first, command second; the delay equals the
+  // animation's own length so nobody ever waits twice.
+  $("#win-min").addEventListener("click", () => {
+    if (!bridge) return;
+    $("#app").classList.add("minimizing");
+    setTimeout(() => bridge.send({ cmd: "minimize" }), 190);
+  });
+  $("#win-close").addEventListener("click", () => {
+    if (!bridge) return;
+    $("#app").classList.add("closing");
+    setTimeout(() => bridge.send({ cmd: "close" }), 170);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    const app = $("#app");
+    app.classList.remove("minimizing");
+    app.classList.add("restoring");
+    setTimeout(() => app.classList.remove("restoring"), 320);
+  });
   $("#titlebar").addEventListener("pointerdown", (e) => {
     if (e.target.closest("button")) return;
     if (bridge) bridge.send({ cmd: "drag" });

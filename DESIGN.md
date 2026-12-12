@@ -22,15 +22,15 @@ tinted-glass dashboard.
 
 ## Colour
 
-Surfaces, from Modrinth's dark scale:
+Surfaces: Modrinth's ladder deepened toward the owner's OLED reference card:
 
-- page `#16181C`
-- card / chrome `#1D1F23`
-- inset panel `#27292E`
-- control / hover `#34363C`, `#42444A`
+- page `#08090B`
+- card / chrome `#0E0F12`
+- inset panel `#17181C`
+- control / hover `#1F2126`, `#2A2C31`
 
-Borders `rgba(193,190,209,0.12)`; strong dividers `#646C75`. Card shadow
-`rgba(0,0,0,0.25) 0 2px 4px`.
+Borders `rgba(255,255,255,0.08)`; strong dividers `#565B63`. Card shadow
+`rgba(0,0,0,0.4) 0 2px 6px`.
 
 Ink ramp, all meeting WCAG AA at the sizes they ship at:
 
@@ -60,8 +60,9 @@ below 12px. Labels 12px at 0.06-0.07em tracking, uppercase.
 
 Header (drag region) / scrollable main grid / status bar. Main grid is two
 equal columns; the lower band three equal columns, per the owner's
-"equal-width splits". Cards 12px radius with hairline border and soft shadow;
-insets and controls 8px; bars and scrollbar thumbs pill.
+"equal-width splits". Cards 14px radius with hairline border and soft shadow;
+insets and controls 10px; bars and scrollbar thumbs pill. The window silhouette
+itself is rounded by DWM.
 
 The lead is the artifact: the live digit stream at display size, masked at its
 lower edge, newest chunk in brand blue settling to body ink. Measurements sit
@@ -75,18 +76,28 @@ unavailable sensor is never rendered as a number.
 
 ## Motion
 
-Modrinth's easing `cubic-bezier(0.16,1,0.3,1)` and its 125-150ms colour
-transition convention:
+Curves are Apple's documented ones: Core Animation easeIn
+`cubic-bezier(0.42,0,1,1)` and easeOut `cubic-bezier(0,0,0.58,1)`, plus the
+smooth spring approximation Apple ships in SwiftUI,
+`cubic-bezier(0.32,0.72,0,1)`, for everything that enters or exits. Durations
+follow the HIG's brevity rule: feedback 100-200ms, transitions 240-360ms, and
+nothing a frequent interaction must sit through.
 
 1. Boot self-check collapses upward while the app resolves from `blur(6px)`.
-2. Cards rise once in sequence on reveal: lead, then side at 70ms, then the
-   lower band at 140ms, 480ms each.
-3. Each newly arrived digit chunk lands with a 320ms opacity/rise, holds brand
-   blue, then settles to body ink over 900ms.
-4. Interactive feedback: 150ms background and border transitions on hover,
-   120ms `scale(0.97)` on press, 240ms ease on core cells and race bars.
+2. Cards rise once in sequence on reveal: lead, side at 50ms, lower at 100ms.
+3. Each arriving digit chunk lands in brand blue over 240ms, then settles to
+   body ink over 700ms.
+4. Window lifecycle is animated and only then commanded: minimize shrinks and
+   drops toward the taskbar over 200ms on easeIn, restore returns over 280ms
+   on the smooth curve, close fades and scales over 180ms. Dismiss travels the
+   reveal path in reverse, per HIG.
+5. Controls transition colour over 120ms and press at scale(0.97) over 100ms;
+   core cells and race bars ease over 200-240ms.
 
-Nothing else moves. `prefers-reduced-motion` collapses all of it.
+HIG rules honoured: motion is purposeful, brief, cancellable (no interaction
+is ever blocked waiting for an animation), never the only carrier of
+information (every animated state also has text), and fully collapsed under
+`prefers-reduced-motion`.
 
 ## Refused here
 

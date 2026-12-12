@@ -83,6 +83,14 @@ public sealed class MainForm : Form
         try { NativeMethods.DwmSetWindowCornerPreference(Handle, 2); } catch { /* older OS */ }
     }
 
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        // Some builds only honour the preference once the window is on screen,
+        // so re-assert it here; a square silhouette reads as unfinished.
+        try { NativeMethods.DwmSetWindowCornerPreference(Handle, 2); } catch { /* older OS */ }
+    }
+
     private static string FindUiDir()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -132,7 +140,20 @@ public sealed class MainForm : Form
         sensorTimer.Start();
 
         _engine.BootCal(Environment.ProcessorCount);
-        var url = new Uri(Path.Combine(FindUiDir(), "index.html")).AbsoluteUri;
+        var uiDir = FindUiDir();
+        if (!File.Exists(Path.Combine(uiDir, "index.html")))
+        {
+            // A single-file exe copied away from its bundle would otherwise
+            // open onto a blank webview. Say what is missing, in words.
+            MessageBox.Show(this,
+                "PiForge cannot find its interface files. Keep this executable " +
+                "inside the PiForge folder (next to the ui and build " +
+                "directories), or run it from a release bundle that contains them.",
+                "PiForge", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
+            return;
+        }
+        var url = new Uri(Path.Combine(uiDir, "index.html")).AbsoluteUri;
         if (_autoRun is long digits) url += "?autorun=" + digits.ToString();
         _web.CoreWebView2.Navigate(url);
     }

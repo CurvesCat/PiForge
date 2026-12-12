@@ -23,16 +23,16 @@
 }
 
 :root {
-  /* Modrinth dark surfaces */
-  --surface-1: #16181c;
-  --surface-2: #1d1f23;
-  --surface-2-5: #222429;
-  --surface-3: #27292e;
-  --surface-4: #34363c;
-  --surface-5: #42444a;
+  /* Modrinth's surface ladder, deepened toward the owner's OLED reference */
+  --surface-1: #08090b;
+  --surface-2: #0e0f12;
+  --surface-2-5: #131417;
+  --surface-3: #17181c;
+  --surface-4: #1f2126;
+  --surface-5: #2a2c31;
 
-  --line: rgba(193, 190, 209, 0.12);
-  --divider-dark: #646c75;
+  --line: rgba(255, 255, 255, 0.08);
+  --divider-dark: #565b63;
 
   --ink: #ffffff;
   --ink-2: #b0bac5;
@@ -44,7 +44,7 @@
   --ok: #33f598;
   --bad: #ff6984;
 
-  --shadow-card: rgba(0, 0, 0, 0.25) 0px 2px 4px 0px;
+  --shadow-card: rgba(0, 0, 0, 0.4) 0px 2px 6px 0px;
 
   --sans: "Archivo", system-ui, sans-serif;
   --mono: "Spline Sans Mono", ui-monospace, monospace;
@@ -53,11 +53,16 @@
   --fs-md: 16px;
   --fs-lg: 22px;
   --fs-stream: clamp(26px, 3.1vw, 40px);
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 16px;
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --t-color: 150ms ease-in-out;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  /* Apple's documented curves: Core Animation easeIn / easeOut and the smooth
+     spring approximation Apple ships in SwiftUI. HIG asks for brief, precise
+     feedback, so durations stay in the 100-360ms band. */
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0, 0, 0.58, 1);
+  --ease-in: cubic-bezier(0.42, 0, 1, 1);
+  --t-color: 120ms ease-in-out;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -136,6 +141,19 @@ a { text-underline-offset: 3px; color: var(--brand); }
   to   { opacity: 1; filter: blur(0); }
 }
 
+/* Window lifecycle motion. The page animates first and only then asks the
+   host to minimize or close, so the exit is seen rather than implied. HIG:
+   reveal and dismiss travel the same path, in reverse. */
+#app.minimizing { animation: winOut 200ms var(--ease-in) both; }
+@keyframes winOut { to { opacity: 0; transform: scale(0.92) translateY(28px); } }
+#app.restoring { animation: winIn 280ms var(--ease) both; }
+@keyframes winIn {
+  from { opacity: 0; transform: scale(0.96) translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+#app.closing { animation: winClose 180ms var(--ease-in) both; }
+@keyframes winClose { to { opacity: 0; transform: scale(0.95); } }
+
 .titlebar {
   display: flex; align-items: center; gap: 18px;
   padding: 10px 14px 10px 20px;
@@ -159,7 +177,7 @@ button {
   cursor: pointer;
   border-radius: var(--r-sm);
   transition: background-color var(--t-color), border-color var(--t-color),
-              color var(--t-color), transform 120ms var(--ease);
+              color var(--t-color), transform 100ms var(--ease-out);
 }
 button:active:not(:disabled) { transform: scale(0.97); }
 button:disabled { cursor: not-allowed; opacity: 0.4; }
@@ -204,9 +222,9 @@ main {
   min-width: 0;
 }
 /* one orchestrated entrance: columns and band arrive in sequence */
-#app.reveal .plate { animation: rise 480ms var(--ease) both; }
-#app.reveal .side .plate { animation-delay: 70ms; }
-#app.reveal .lower .plate { animation-delay: 140ms; }
+#app.reveal .plate { animation: rise 420ms var(--ease) both; }
+#app.reveal .side .plate { animation-delay: 50ms; }
+#app.reveal .lower .plate { animation-delay: 100ms; }
 @keyframes rise {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: none; }
@@ -235,7 +253,7 @@ main {
 /* newly arrived digits land in the brand colour, then settle to body ink */
 .stream .fresh {
   color: var(--brand);
-  animation: arrive 320ms var(--ease) both, settle 900ms ease-in-out 700ms both;
+  animation: arrive 240ms var(--ease) both, settle 700ms ease-in-out 600ms both;
 }
 @keyframes arrive {
   from { opacity: 0; transform: translateY(3px); }
@@ -369,6 +387,7 @@ body[data-state="boot"] #abort { visibility: hidden; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #app.reveal, #app.reveal .plate, #boot.exit, .stream .fresh { animation: none; }
+  #app.reveal, #app.reveal .plate, #boot.exit, .stream .fresh,
+  #app.minimizing, #app.restoring, #app.closing { animation: none; }
   button, input, select, .cores i, .racelist .bar i { transition: none; }
 }
