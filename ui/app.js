@@ -544,7 +544,18 @@
   }, 250);
 
   /* ---------------- init ---------------- */
-  try { state.lang = localStorage.getItem("pf-lang") || "en"; } catch (e) {}
+  try {
+    // One-time reset. The owner repeatedly found Chinese strings appearing
+    // where they expected English, so English is the default again; zh stays
+    // one toggle away and the choice persists from then on.
+    if (!localStorage.getItem("pf-lang-reset-v2")) {
+      localStorage.setItem("pf-lang-reset-v2", "1");
+      localStorage.setItem("pf-lang", "en");
+      state.lang = "en";
+    } else {
+      state.lang = localStorage.getItem("pf-lang") || "en";
+    }
+  } catch (e) { state.lang = "en"; }
   applyI18n();
   renderFormula();
   renderRace();
