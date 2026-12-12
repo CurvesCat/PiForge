@@ -11,7 +11,6 @@
   const state = {
     lang: "en",
     mode: "real",
-    digits: "",
     trace: [],
     race: [],
     running: false,
@@ -35,7 +34,6 @@
   const bridge = wv ? { send: (m) => wv.postMessage(JSON.stringify(m)) } : null;
   if (!bridge) state.mode = "demo";
   let hostInfo = null;
-  let selftestResult = null;
 
   const waitFor = (get, limit, fallback) => new Promise((resolve) => {
     const t0 = Date.now();
@@ -62,6 +60,8 @@
     $("#lang").textContent = state.lang === "zh" ? "EN" : "中文";
     $("#lang").title = t("langTitle");
     $("#boot-hint").textContent = t("bootHint");
+    renderEngineLine();
+    renderSensors(state.sensors);
     renderVerdict();
     renderRace();
     renderTermNote();
@@ -83,26 +83,6 @@
     bootlog.scrollTop = bootlog.scrollHeight;
   }
   const wait = (n) => new Promise((r) => setTimeout(r, n));
-
-  // A host call must never be able to hang the instrument. WebView2 async host
-  // objects invoked during page load can deadlock on some runtimes, so every
-  // bridge call races a watchdog and falls back to a degraded value.
-  const withTimeout = (promise, limit, fallback) =>
-    Promise.race([
-      Promise.resolve(promise).catch(() => fallback),
-      new Promise((r) => setTimeout(() => r(fallback), limit)),
-    ]);
-
-  async function probe() {
-    if (bridge && bridge.probe) {
-      try { return await bridge.probe(); }
-      catch (e) { logLine(null, "bridge.probe rejected: " + (e && e.message ? e.message : e), "err"); }
-    }
-    return {
-      cpu: "synthetic host", cores: 16, threads: 32, ramGb: 32,
-      gpu: "synthetic gpu", gmp: "n/a", engine: "not attached",
-    };
-  }
 
   let bootDone = false;
   let bootOk = true;
@@ -155,12 +135,7 @@
   /* ---------------- sensors ---------------- */
   async function sensorsOnce() {
     if (bridge && bridge.sensors) {
-      return withTimeout(
-        bridge.sensors().catch((e) => {
-          logLine(null, "bridge.sensors rejected: " + (e && e.message ? e.message : e), "err");
-          return null;
-        }),
-        6000, null);
+      try { return await bridge.sensors(); } catch (e) { return null; }
     }
     return demoSensors();
   }
@@ -225,6 +200,9 @@
       case "plan": state.terms = e.terms; state.term = 0; renderTermNote(); break;
       case "progress":
         state.trace.push({ ms: e.ms, pct: e.pct, heap: e.peak_mb, stage: e.stage });
+        // Decimate so an hours-long endless run cannot grow the trace without
+        // bound; the shape is preserved at half resolution each pass.
+        if (state.trace.length > 720) state.trace = state.trace.filter((_, i) => i % 2 === 0);
         state.rungPct = e.pct;
         $("#m-heap").textContent = e.peak_mb.toFixed(2) + " MB";
         if (e.stage === "series" && e.total) { state.term = e.done; renderTermNote(); }
@@ -260,16 +238,20 @@
       case "race_done": logLine(null, "race agree=" + e.agree + " over " + e.compared_digits + " digits", e.agree ? "ok" : "err"); break;
       case "bbp": logLine(e.ms, "bbp hex @ " + nf(e.position) + " = " + e.hex, "ok"); break;
       case "hostinfo": hostInfo = e; state.hostThreads = e.threads; break;
-      case "selftest_result": selftestResult = !!e.pass; break;
       case "sensors":
         state.sensors = e;
         renderCores(e);
         renderSensors(e);
         break;
       case "endless":
-        $("#engine-line").textContent = e.phase === "ladder"
-          ? "ENDLESS · PRECISION LADDER"
-          : "ENDLESS · PERPETUAL AUDIT · " + nf(e.resolved || 0) + " DIGITS RESOLVED";
+        state.endlessPhase = e.phase;
+        state.auditResolved = e.resolved || 0;
+        setEngineLine(e.phase === "ladder" ? "endlessLadder" : "endlessAudit",
+          { n: e.resolved || 0 });
+        break;
+      case "rung":
+        state.endlessPhase = "rung";
+        setEngineLine("rungLine", { n: e.n, d: e.digits });
         break;
       case "rung_done":
         logLine(e.ms, "rung " + e.n + " resolved " + nf(e.digits) + " digits in " + ms(e.ms) + " · " + e.checksum, "ok");
@@ -285,6 +267,7 @@
         break;
       case "done":
         state.running = false;
+        setRunning(false);
         document.body.dataset.state = "done";
         state.verified = e.verified || "skipped";
         state.resolvedCount = e.digits;
@@ -294,17 +277,18 @@
         $("#m-elapsed").textContent = ms(e.ms);
         $("#m-heap").textContent = e.peak_mb.toFixed(2) + " MB";
         $("#checksum").textContent = "FNV-1a " + e.checksum;
-        if (e.prefix && !state.digits) appendDigits(e.prefix.slice(2));
         renderVerdict();
         break;
       case "cancelled":
         state.running = false;
+        setRunning(false);
         document.body.dataset.state = "cancelled";
         state.verified = "skipped";
         renderVerdict();
         break;
       case "error":
         state.running = false;
+        setRunning(false);
         document.body.dataset.state = "failed";
         state.verified = "fail";
         renderVerdict();
@@ -430,6 +414,15 @@
   }
 
   /* ---------------- verdict / notes ---------------- */
+  // Every string that can change at runtime goes through here so a language
+  // switch re-renders the whole surface, not just the static labels.
+  function setEngineLine(key, vars) {
+    state.engineLine = { key, vars };
+    $("#engine-line").textContent = t(key, vars);
+  }
+  function renderEngineLine() {
+    if (state.engineLine) $("#engine-line").textContent = t(state.engineLine.key, state.engineLine.vars);
+  }
   function renderVerdict() {
     const el = $("#verdict");
     let key = "verdictIdle", v = "skipped";
@@ -466,7 +459,7 @@
     const digits = Math.max(1, Math.min(1e9, parseInt($("#in-digits").value, 10) || 1000000));
     const algo = $("#in-algo").value;
     const threads = Math.max(1, Math.min(64, parseInt($("#in-threads").value, 10) || 32));
-    state.digits = ""; state.trace = []; state.race = [];
+    state.trace = []; state.race = [];
     $("#stream").innerHTML = "3.";
     $("#checksum").textContent = "";
     state.runStartMs = performance.now();
@@ -486,7 +479,7 @@
   });
   $("#abort").addEventListener("click", () => {
     if (bridge) bridge.send({ cmd: "abort" });
-    else { state.running = false; document.body.dataset.state = "cancelled"; renderVerdict(); }
+    else { setRunning(false); document.body.dataset.state = "cancelled"; renderVerdict(); }
   });
   $("#export").addEventListener("click", async () => {
     if (bridge) bridge.send({ cmd: "export" });
