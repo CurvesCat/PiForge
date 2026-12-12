@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  engine:
+    name: engine (gcc + gmp)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gmp
+
+      - name: Build engine (runs the correctness gate)
+        run: |
+          cd engine
+          PREFIX=/ucrt64 bash build.sh
+
+      - name: Verified run at one million digits
+        run: |
+          build/pi_engine.exe --digits 1000000 --threads 4 --verify
+
+      - name: Endless mode smoke test (5 s)
+        run: |
+          timeout 5 build/pi_engine.exe --endless --digits 100000 --threads 4 || true
+
+  host:
+    name: host (.net 10)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.x
+
+      - name: Build host
+        run: dotnet build host/PiForge.csproj -c Release --nologo

@@ -1,7 +1,20 @@
 # PiForge
 
-A multi-threaded arbitrary-precision pi engine built directly on GMP, with a
-desktop host intended to render it as a live scientific instrument.
+[![ci](https://github.com/CurvesCat/PiForge/actions/workflows/ci.yml/badge.svg)](https://github.com/CurvesCat/PiForge/actions/workflows/ci.yml)
+[![license](https://img.shields.io/github/license/CurvesCat/PiForge)](LICENSE)
+[![engine](https://img.shields.io/badge/engine-GMP%206.3%20%2B%20GCC-amber)](NOTICE)
+
+**A pi computation you can watch, and that never has to stop.**
+
+PiForge pairs a multi-threaded arbitrary-precision pi engine on GMP with a
+desktop instrument that renders it live. Two independent algorithms audit each
+other in public: an unbounded spigot streams exact decimal digits forever,
+while a parallel Chudnovsky ladder climbs toward a billion digits and
+cross-checks every prefix the stream has already shown. Nothing on screen is
+decorative; a figure that cannot be measured is displayed as unavailable.
+
+<!-- Recording slot: the instrument is designed to be filmed. Drop a 30-60 s
+     capture of an endless run here as docs/demo.gif once recorded. -->
 
 The engine streams newline-delimited JSON telemetry while it computes, so any
 host — a dashboard, a terminal, a recording harness — can observe progress,
