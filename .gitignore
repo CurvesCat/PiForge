@@ -8,6 +8,8 @@ assets/fonts/
 
 # Build output
 build/
+publish/
+dist/
 *.exe
 *.dll
 *.obj
