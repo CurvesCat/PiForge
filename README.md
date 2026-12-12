@@ -13,6 +13,15 @@ while a parallel Chudnovsky ladder climbs toward a billion digits and
 cross-checks every prefix the stream has already shown. Nothing on screen is
 decorative; a figure that cannot be measured is displayed as unavailable.
 
+Progress is recorded in [CHANGELOG.md](CHANGELOG.md).
+
+## Download
+
+Grab the latest Windows x64 bundle from [Releases](https://github.com/CurvesCat/PiForge/releases).
+Unzip anywhere and run `host\PiForge.exe`; it asks for elevation once (hardware
+sensors) and retires stale PiForge or engine processes on launch. No .NET
+runtime, compiler or network access is required at runtime.
+
 <!-- Recording slot: the instrument is designed to be filmed. Drop a 30-60 s
      capture of an endless run here as docs/demo.gif once recorded. -->
 
