@@ -19,6 +19,11 @@
     sensors: null,
     term: 0,
     terms: 0,
+    runStartMs: 0,
+    rungTarget: 0,
+    rungPct: 0,
+    resolvedAtRungStart: 0,
+    resolvedCount: 0,
   };
   // Page -> host travels as postMessage; host -> page arrives as pushed
   // events. No COM host objects are involved, which keeps the bridge free of
@@ -223,10 +228,15 @@
       case "plan": state.terms = e.terms; state.term = 0; renderTermNote(); break;
       case "progress":
         state.trace.push({ ms: e.ms, pct: e.pct, heap: e.peak_mb, stage: e.stage });
-        $("#m-elapsed").textContent = ms(e.ms);
+        state.rungPct = e.pct;
         $("#m-heap").textContent = e.peak_mb.toFixed(2) + " MB";
         if (e.stage === "series" && e.total) { state.term = e.done; renderTermNote(); }
         drawTrace();
+        break;
+      case "rung":
+        state.rungTarget = e.digits;
+        state.resolvedAtRungStart = state.resolvedCount;
+        state.rungPct = 0;
         break;
       case "digits": appendDigits(e.data); break;
       case "verify":
@@ -255,6 +265,7 @@
         logLine(e.ms, "rung " + e.n + " resolved " + nf(e.digits) + " digits in " + ms(e.ms) + " · " + e.checksum, "ok");
         // Endless mode never emits "done", so the headline measures track the
         // ladder instead of waiting for a final event that will not come.
+        state.resolvedCount = e.digits;
         $("#m-digits").textContent = nf(e.digits);
         $("#m-digits").classList.remove("idle");
         $("#m-rate").textContent = (e.digits / (e.ms / 1000) / 1e6).toFixed(2) + "M /s";
@@ -266,6 +277,7 @@
         state.running = false;
         document.body.dataset.state = "done";
         state.verified = e.verified || "skipped";
+        state.resolvedCount = e.digits;
         $("#m-digits").textContent = nf(e.digits);
         $("#m-digits").classList.remove("idle");
         $("#m-rate").textContent = (e.digits_per_sec / 1e6).toFixed(2) + "M /s";
@@ -430,6 +442,10 @@
     state.digits = ""; state.trace = []; state.race = [];
     $("#stream").innerHTML = "3.";
     $("#checksum").textContent = "";
+    state.runStartMs = performance.now();
+    state.rungPct = 0;
+    state.resolvedAtRungStart = 0;
+    state.resolvedCount = 0;
     setRunning(true);
     renderVerdict();
     if (bridge) { bridge.send({ cmd: "run", digits, algo, threads, endless: $("#in-endless").checked }); return; }
@@ -488,6 +504,24 @@
     setTimeout(() => window.onEngineEvent({ t: "race_lane", algo: "machin", ms: 300.0, checksum: "demo", ok: true }), 600);
     setTimeout(() => window.onEngineEvent({ t: "race_done", agree: true, compared_digits: cap }), 700);
   }
+
+  /* ---------------- live ticker ---------------- */
+  // Engine events are sparse outside the series stage and absent between
+  // ladder rungs, so the left column would otherwise sit still while the
+  // machine works. The ticker re-derives what can be re-derived from measured
+  // inputs only: wall-clock elapsed, the engine's own rung percentage, and a
+  // rate computed as measured progress over measured time.
+  setInterval(() => {
+    if (document.body.dataset.state !== "computing") return;
+    const el = (performance.now() - state.runStartMs) / 1000;
+    $("#m-elapsed").textContent = el.toFixed(2) + " s";
+    if (state.rungTarget > 0) {
+      $("#m-rung").textContent = nf(state.rungTarget) + " · " + state.rungPct.toFixed(1) + "%";
+      const live = state.resolvedAtRungStart +
+        (state.rungTarget - state.resolvedAtRungStart) * (state.rungPct / 100);
+      if (el > 0.5) $("#m-rate").textContent = (live / el / 1e6).toFixed(2) + "M /s";
+    }
+  }, 250);
 
   /* ---------------- init ---------------- */
   try { state.lang = localStorage.getItem("pf-lang") || "en"; } catch (e) {}

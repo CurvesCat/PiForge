@@ -2,6 +2,7 @@
 window.PF_I18N = {
   en: {
     digitsResolved: "Digits resolved",
+    currentRung: "Current rung",
     throughput: "Throughput",
     elapsed: "Elapsed",
     peakHeap: "Peak heap",
@@ -47,6 +48,7 @@ window.PF_I18N = {
   },
   zh: {
     digitsResolved: "已解出位数",
+    currentRung: "当前级进度",
     throughput: "吞吐",
     elapsed: "耗时",
     peakHeap: "峰值堆内存",
