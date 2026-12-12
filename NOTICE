@@ -1,0 +1,42 @@
+PiForge
+Copyright (c) 2026 CurvesCat
+
+This product includes software developed by third parties.
+
+------------------------------------------------------------------------
+GMP - GNU Multiple Precision Arithmetic Library
+  License: LGPL-3.0-or-later (with GCC Runtime Library exception for the
+           MSYS2 build used here)
+  Project: https://gmplib.org/
+  Role:    All arbitrary-precision integer arithmetic. The engine links
+           against libgmp-10.dll at runtime and does not modify GMP.
+  Note:    Dynamically linked. This keeps PiForge's own MIT-licensed code
+           separate from GMP's copyleft terms.
+
+------------------------------------------------------------------------
+MSYS2 / MinGW-w64 UCRT64 toolchain
+  License: various (GPL for GCC, permissive for the runtime libraries)
+  Project: https://www.msys2.org/
+  Role:    Build-time only. Not redistributed.
+
+------------------------------------------------------------------------
+The following are planned dependencies of the desktop host and UI. They are
+fetched on demand by tooling rather than committed to this repository.
+
+  LibreHardwareMonitorLib   MPL-2.0     hardware sensor telemetry
+  WebView2 Runtime          proprietary, Microsoft, already present on
+                                        Windows 11; not redistributed
+  KaTeX                     MIT         formula rendering
+  uPlot                     MIT         telemetry charts
+  JetBrains Mono            OFL-1.1     monospace typeface
+  Inter                     OFL-1.1     interface typeface
+
+------------------------------------------------------------------------
+Algorithmic references (no code copied; these informed the implementation):
+
+  Chudnovsky, D. & Chudnovsky, G. (1989). The computation of classical
+    constants. PNAS 86(21), 8178-8182.
+  Bailey, D., Borwein, P. & Plouffe, S. (1997). On the rapid computation of
+    various polylogarithmic constants. Mathematics of Computation 66(218).
+  Haible, B. & Papanikolaou, T. (1998). Fast multiprecision evaluation and
+    computation of special functions. ISSAC '98.

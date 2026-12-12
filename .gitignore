@@ -1,0 +1,41 @@
+# Build output
+build/
+*.exe
+*.dll
+*.obj
+*.o
+*.a
+*.lib
+*.pdb
+*.ilk
+*.exp
+
+# Toolchain (installed to a sibling directory by tools/setup-toolchain.sh)
+msys64/
+
+# Vendored third-party assets, fetched on demand rather than committed
+vendor/
+!vendor/.gitkeep
+
+# .NET host
+host/**/bin/
+host/**/obj/
+*.user
+*.suo
+
+# Node tooling (UI development only)
+node_modules/
+
+# Editors and OS cruft
+.vs/
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Local runtime data and captures
+*.log
+data/
+captures/
