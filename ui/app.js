@@ -482,6 +482,10 @@
     const digits = Math.max(1, Math.min(1e9, parseInt($("#in-digits").value, 10) || 1000000));
     const algo = $("#in-algo").value;
     const threads = Math.max(1, Math.min(64, parseInt($("#in-threads").value, 10) || 32));
+    // Show what will actually be used; a field displaying 256 while the run
+    // uses 64 is a lie in the readout.
+    $("#in-digits").value = String(digits);
+    $("#in-threads").value = String(threads);
     state.trace = []; state.race = [];
     $("#stream").innerHTML = "3.";
     $("#checksum").textContent = "";
