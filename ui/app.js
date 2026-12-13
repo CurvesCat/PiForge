@@ -351,6 +351,9 @@
     let body = state.streamBuf;
     let prefix = "";
     if (!truncated && body.length) { prefix = body[0] + "."; body = body.slice(1); }
+    // The last 40 characters render as "fresh": they land in the brand colour
+    // and settle to body ink (see .stream .fresh in styles.css). The cut is a
+    // render-time window, not a state boundary — nothing is lost by it.
     const cut = Math.max(0, body.length - 40);
     el.innerHTML = "";
     if (truncated) {
@@ -474,6 +477,10 @@
 
   /* ---------------- custom select ---------------- */
   // The native popup cannot wear the app's skin, so the menu is drawn here.
+  // Contract with the CSS and the host: outside dismiss is bound to
+  // pointerdown, not click — a press that lands elsewhere must close the
+  // sheet before any control beneath it reacts. Keyboard support is minimal
+  // by design (arrows open, Escape closes); the list is three items.
   const selRoot = $("#algo-select"), selBtn = $("#algo-btn"), selMenu = $("#algo-menu");
   function selSet(value) {
     state.algo = value;
@@ -591,6 +598,9 @@
   });
 
   /* ---------------- demo drivers ---------------- */
+  // Demo telemetry is synthetic and the status bar says so; the digit stream
+  // is the exception — jsPi below really computes pi in BigInt, so a demo
+  // surface can never show a wrong digit even with no engine attached.
   function demoRun(digits, algo, threads) {
     const stages = ["series", "merge", "sqrt", "division", "decimal", "verify"];
     const total = 2600;

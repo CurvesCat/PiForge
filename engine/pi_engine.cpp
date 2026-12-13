@@ -402,6 +402,9 @@ EngineResult run_chudnovsky(long digits, int threads) {
   pool.reserve(static_cast<size_t>(series_threads));
   std::atomic<long long> next_segment{0};
 
+  // Work is claimed through a single atomic counter rather than pre-assigned
+  // ranges: segment costs grow toward the end of the series, so static
+  // partitioning would leave most workers idle while the tail segment runs.
   for (int t = 0; t < series_threads; ++t) {
     pool.emplace_back([&, t]() {
       for (;;) {
@@ -624,6 +627,9 @@ double modpow16(long long exp, long long mod) {
 
 double bbp_series(long long d, int j) {
   double sum = 0.0;
+  // Head: exact modular powers up to d. Terms shrink geometrically by 1/16
+  // past d, so a fixed 2000-term tail is generous; the early break makes the
+  // bound observable rather than trusted.
   for (long long k = 0; k <= d; ++k) {
     sum += modpow16(d - k, 8 * k + j) / static_cast<double>(8 * k + j);
   }
@@ -744,6 +750,8 @@ int run_endless(long start_digits, int threads) {
   long long sweep = 0;
   while (!g_cancelled.load(std::memory_order_relaxed)) {
     run_bbp(pos);
+    // 997 is prime: stepping by it walks every residue class below the cap
+    // without ever cycling early, so a sweep covers the range uniformly.
     pos += 997;
     if (pos > 1000000) {
       pos = 1;
@@ -768,6 +776,13 @@ int run_endless(long start_digits, int threads) {
 // of pi one at a time, from the first, forever, in exact integer arithmetic.
 // Chudnovsky yields its expansion only when a rung finishes, so this is what
 // makes the on-screen stream move continuously while work is still in flight.
+//
+// Lifecycle: one dedicated thread per endless run, joined when g_spig_stop is
+// raised. The state (q, r, t, ...) grows without bound as digits are produced
+// — inherent to the algorithm; the host treats a long-lived stream as costing
+// memory, not as a bug to paper over. g_spig_mutex guards only the published
+// prefix (g_spig_emitted), never the hot arithmetic, so the ladder's
+// stream_verify cross-check cannot stall the digit production loop.
 void spigot_loop() {
   Z q, r, t, k, n, l, a, b, c, d;
   mpz_set_ui(q.v, 1); mpz_set_ui(r.v, 0); mpz_set_ui(t.v, 1);
@@ -1020,8 +1035,15 @@ int cmd_race(long digits, int threads) {
 }  // namespace
 
 int main(int argc, char **argv) {
+  // Cancellation is cooperative, never a hard kill: SIGINT/SIGTERM only raise
+  // the flag, and every recursion boundary checks it, so buffers unwind and
+  // the cancelled record still reaches the host. Exit codes are part of the
+  // host contract: 0 done, 1 computation or verification failure, 2 usage,
+  // 130 cancelled.
   std::signal(SIGINT, handle_signal);
   std::signal(SIGTERM, handle_signal);
+  // The allocator hook must be installed before any mpz initialisation, or
+  // early allocations escape the accounting and the peak figure lies low.
   mp_set_memory_functions(gmp_alloc, gmp_realloc, gmp_free);
   init_constants();
   g_t0 = Clock::now();

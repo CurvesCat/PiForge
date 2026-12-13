@@ -52,6 +52,8 @@ EOF
 
 cd "$ROOT/dist"
 rm -f "piforge-windows-x64-$TAG.zip"
+# Compress-Archive rather than a zip binary: PowerShell ships with Windows,
+# so the release path never depends on anything installed by hand.
 powershell.exe -NoProfile -Command "Compress-Archive -Path 'piforge-windows-x64' -DestinationPath 'piforge-windows-x64-$TAG.zip' -Force"
 echo "packaged: dist/piforge-windows-x64-$TAG.zip"
 du -h "piforge-windows-x64-$TAG.zip"
