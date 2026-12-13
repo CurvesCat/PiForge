@@ -62,6 +62,8 @@ public sealed class MainForm : Form
     private readonly long? _autoRun;
     private readonly Bridge _bridge;
 
+    /// <summary>Creates the instrument window. <paramref name="autoRun"/> is
+    /// the digit count from <c>--run</c>, or null to open idle.</summary>
     public MainForm(long? autoRun)
     {
         _autoRun = autoRun;
@@ -334,8 +336,16 @@ public sealed class EngineRunner
     // cannot retract callbacks already queued on the threadpool.
     private int _runGeneration;
 
+    /// <summary>Raised once per NDJSON stdout line, on a threadpool thread.
+    /// Subscribers must marshal before touching UI objects.</summary>
     public event Action<string>? LineReceived;
+
+    /// <summary>Absolute path of the engine binary, resolved at construction
+    /// by walking up from the exe until build/pi_engine.exe is found.</summary>
     public string EnginePath { get; } = Resolve();
+
+    /// <summary>Digit expansion of the last non-endless run. Endless runs keep
+    /// theirs on disk (see <see cref="Export"/>) and leave this empty.</summary>
     public string LastDigits => _digits.ToString();
 
     private static string Resolve()
@@ -350,6 +360,9 @@ public sealed class EngineRunner
         return Path.Combine(AppContext.BaseDirectory, "pi_engine.exe");
     }
 
+    /// <summary>Terminates the current engine (whole tree) and closes the
+    /// digit sink. Safe to call when nothing runs. Bumps the run generation so
+    /// callbacks already queued from the dead process are discarded.</summary>
     public void Kill()
     {
         Interlocked.Increment(ref _runGeneration);
@@ -363,9 +376,15 @@ public sealed class EngineRunner
         _digitSink = null;
     }
 
+    /// <summary>Runs the engine's dual-algorithm correctness gate as a
+    /// separate short-lived process. True only on an explicit pass record.</summary>
     public Task<bool> SelfTest() =>
         RunCapture(new[] { "--selftest" }, line => line.Contains("\"pass\":true", StringComparison.Ordinal));
 
+    /// <summary>Starts a computation, replacing any run in flight.
+    /// Endless mode streams the expansion to %TEMP%\piforge\pi-endless.txt
+    /// instead of holding it in memory; BBP takes <paramref name="digits"/>
+    /// as the hex extraction position rather than a digit count.</summary>
     public void Run(long digits, string algo, int threads, bool endless)
     {
         Kill();
@@ -392,6 +411,9 @@ public sealed class EngineRunner
         Start(args.ToArray());
     }
 
+    /// <summary>Starts the three-algorithm race at the given digit target.
+    /// Machin runs at an engine-side cap; lanes disclose their real widths in
+    /// the race_lane records so the chart cannot imply a fair contest.</summary>
     public void Race(long digits)
     {
         Kill();
@@ -505,6 +527,9 @@ public sealed class EngineRunner
         }
     }
 
+    /// <summary>Writes the finished expansion to root\exports and returns the
+    /// file path. An endless run returns its live disk sink instead — there is
+    /// no in-memory copy to write.</summary>
     public string Export(string root)
     {
         // An endless run never fills _digits — its expansion lives on disk.
@@ -519,7 +544,9 @@ public sealed class EngineRunner
     }
 }
 
-/// <summary>One sensor snapshot, marshalled to the page under these names.</summary>
+/// <summary>One sensor snapshot, marshalled to the page under these names.
+/// Property names are deliberately lowercase: they are serialized verbatim
+/// into the telemetry JSON and are the page's wire contract, not C# style.</summary>
 public sealed class SensorSample
 {
     public string t { get; init; } = "sensors";
@@ -659,10 +686,11 @@ public sealed class SensorPoller : IDisposable
     }
 }
 
-/// <summary>The object the instrument page talks to. WebView2 exposes host
-/// objects through COM, so the class must be ComVisible with a dual interface;
-/// without it every member lookup fails with 0x80070490 (element not found).
-/// </summary>
+/// <summary>Facade over host capabilities (probe, run, race, abort, export).
+/// The page reaches these through the postMessage switch in
+/// <see cref="MainForm.OnWebMessage"/>, not through COM: host-object injection
+/// failed with 0x80070490 on this WebView2 build, so the ComVisible attributes
+/// are vestigial and kept only as documentation of that abandoned path.</summary>
 [ClassInterface(ClassInterfaceType.AutoDual)]
 [ComVisible(true)]
 public sealed class Bridge
