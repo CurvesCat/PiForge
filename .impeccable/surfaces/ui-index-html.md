@@ -25,6 +25,6 @@ STORY: within seconds the viewer knows a real computation is running and how far
 
 FIRST VIEWPORT: a thin header carrying the product name and engine line; a left column with one giant tabular numeral for digits resolved above three supporting stats; a right column with one large stage-trace chart above a 32-core load strip; a bottom status line carrying the verification verdict plus an Abort button isolated by clear space. Nothing else on screen.
 
-FORM: assigned direction, position 6 of the grounded list, seed:3d7f073e3aab955f; its material and density dimensions overridden by the owner's post-roll pin, quoted: "要简约感的" and "好像都好丑，想要简约的，而且这个可读性不强".
+FORM: assigned direction, position 6 of the grounded list, seed:3d7f073e3aab955f; its material and density dimensions overridden by the owner's post-roll pin, quoted: "I want a minimal feel" and "they all look quite ugly; I want something minimal, and this one is not very readable" (translated from the owner's Chinese).
 
 FINISH: "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
