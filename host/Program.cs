@@ -87,8 +87,8 @@ public sealed class MainForm : Form
             // style is required for the rounded silhouette. The ~7px invisible
             // resize margin it adds is folded back into the client area in
             // WndProc (WM_NCCALCSIZE), otherwise window-region captures pick
-            // up the desktop behind it as a stray coloured band. No maximize
-            // box: a maximized borderless window with a folded frame clips at
+            // up the desktop behind it as a stray coloured band. No maximise
+            // box: a maximised borderless window with a folded frame clips at
             // the screen edges, and the instrument is a fixed desk device.
             var cp = base.CreateParams;
             cp.Style |= 0x00040000 /* WS_SIZEBOX */ | 0x00020000 /* WS_MINIMIZEBOX */;

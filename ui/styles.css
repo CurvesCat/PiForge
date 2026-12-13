@@ -148,7 +148,7 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; marg
 }
 
 /* Window lifecycle motion. The page animates first and only then asks the
-   host to minimize or close, so the exit is seen rather than implied. HIG:
+   host to minimise or close, so the exit is seen rather than implied. HIG:
    reveal and dismiss travel the same path, in reverse. */
 #app.minimizing { animation: winOut 200ms var(--ease-in) both; }
 @keyframes winOut { to { opacity: 0; transform: scale(0.92) translateY(28px); } }
@@ -244,7 +244,7 @@ main {
 
 .lead, .side { display: grid; gap: 14px; align-content: start; min-width: 0; }
 
-/* the artifact leads: the live digit stream */
+/* the artefact leads: the live digit stream */
 .stream {
   font-size: var(--fs-stream);
   line-height: 1.3;

@@ -14,7 +14,7 @@ The Apple-restyle pass and the honest window silhouette.
 - Surfaces deepened toward the owner's OLED reference; motion retuned to
   Apple's documented curves (Core Animation easeIn/easeOut, the SwiftUI
   smooth spring) with HIG-band durations.
-- Window lifecycle is animated before it is commanded: minimize, restore and
+- Window lifecycle is animated before it is commanded: minimise, restore and
   close each play a short transition, and everything collapses under
   `prefers-reduced-motion`.
 
@@ -60,7 +60,7 @@ The Apple-restyle pass and the honest window silhouette.
   writing a "3." stub file; the race command clamps its digit input; BBP
   runs now send `--position` so the target field means what it says; boot
   telemetry emitted before the page exists is buffered and replayed instead
-  of dropped; the maximizable style was dropped (a maximized borderless
+  of dropped; the maximisable style was dropped (a maximised borderless
   window with a folded frame clips at the screen edges).
 - UI: the self-check verdict starts false and only `boot_done` may set it;
   the duplicate `rung` case (which froze the header in English) is merged;
