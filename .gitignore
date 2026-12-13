@@ -49,3 +49,8 @@ Desktop.ini
 *.log
 data/
 captures/
+
+# Local run outputs and crash dumps (kept out of the repository by design)
+artefacts/
+logs/
+*.dmp
