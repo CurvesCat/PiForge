@@ -227,7 +227,7 @@ makes its attack surface worth stating plainly:
 - Unavailable measurements are reported as unavailable. The instrument has no
   invented numbers anywhere in its data path.
 
-## License
+## Licence
 
-MIT. See [LICENSE](LICENSE). Third-party components and their licenses are listed
+MIT. See [LICENSE](LICENSE). Third-party components and their licences are listed
 in [NOTICE](NOTICE). GMP is dynamically linked and is not redistributed here.
