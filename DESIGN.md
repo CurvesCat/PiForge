@@ -68,7 +68,7 @@ colour is set to none, and WM_NCCALCSIZE folds the ~7px transparent margin back
 into the client area — window-region snips otherwise capture the desktop
 showing through that margin as a stray coloured band above the title bar.
 
-The lead is the artifact: the live digit stream at display size, masked at its
+The lead is the artefact: the live digit stream at display size, masked at its
 lower edge, newest chunk in brand blue settling to body ink. Measurements sit
 beneath as a two-column readout table, label left and value right.
 
@@ -91,7 +91,7 @@ nothing a frequent interaction must sit through.
 2. Cards rise once in sequence on reveal: lead, side at 50ms, lower at 100ms.
 3. Each arriving digit chunk lands in brand blue over 240ms, then settles to
    body ink over 700ms.
-4. Window lifecycle is animated and only then commanded: minimize shrinks and
+4. Window lifecycle is animated and only then commanded: minimise shrinks and
    drops toward the taskbar over 200ms on easeIn, restore returns over 280ms
    on the smooth curve, close fades and scales over 180ms. Dismiss travels the
    reveal path in reverse, per HIG.
